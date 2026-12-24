@@ -4,6 +4,7 @@ import logging
 from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
 
+from data.calls import Calls
 from data.model import Row
 from data.providers import ORDER, PROVIDERS
 from data.store import Store
@@ -22,31 +23,34 @@ def refresh(ticker, store, force=False):
 
     Return {provider: error message}.
     """
-    fetched = store.fetched_at(ticker)
+    refreshed = store.refreshed_at(ticker)
     now = datetime.now(timezone.utc)
     errors = {}
     for name, provider in PROVIDERS.items():
-        if not force and name in fetched and now - fetched[name] < MAX_AGE:
+        if not force and name in refreshed and now - refreshed[name] < MAX_AGE:
             continue
         try:
-            raw = provider.fetch(ticker)
-            rows = provider.parse(ticker, raw)
+            calls = Calls(ticker, store)
+            provider.fetch(ticker, calls)
+            store.save_replies(ticker, name, calls.replies)
+            store.replace_rows(ticker, name, parse(ticker, name, store), now)
         except Exception as error:
             log.warning("%s: %s failed: %r", ticker, name, error)
             errors[name] = str(error)
-            continue
-        store.replace_rows(ticker, name, rows)
-        store.save_raw(ticker, name, raw)
     return errors
+
+
+def parse(ticker, name, store):
+    """Build rows from the saved replies of one provider."""
+    replies = {reply.name: reply.json() for reply in store.load_replies(ticker, name)}
+    return PROVIDERS[name].parse(ticker, replies)
 
 
 def reparse(store):
     """Build all rows again from the saved replies. Use it after a parser change."""
-    for ticker in store.tickers():
-        for name in store.fetched_at(ticker):
-            if name in PROVIDERS:
-                rows = PROVIDERS[name].parse(ticker, store.load_raw(ticker, name))
-                store.replace_rows(ticker, name, rows)
+    for ticker, name in store.saved():
+        if name in PROVIDERS:
+            store.replace_rows(ticker, name, parse(ticker, name, store))
 
 
 def agree(a, b):
@@ -127,7 +131,7 @@ def load(ticker, store=None):
     picked += price_to_earnings(prices, eps)
     return {
         "ticker": ticker,
-        "fetched_at": {name: when.isoformat() for name, when in store.fetched_at(ticker).items()},
+        "refreshed_at": {name: when.isoformat() for name, when in store.refreshed_at(ticker).items()},
         "errors": errors,
         "rows": [row.to_json() | {"check": check} for row, check in picked],
     }

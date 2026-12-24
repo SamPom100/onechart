@@ -2,8 +2,10 @@
 
 A provider is a module with two functions:
 
-    fetch(ticker) -> JSON data, exactly what the cache keeps
-    parse(ticker, raw) -> list of Row, with no network calls
+    fetch(ticker, calls)      make each API call with calls.get(name, url)
+    parse(ticker, replies)    turn {name: decoded reply} into a list of Row
+
+The cache saves each full reply between the two steps. parse makes no calls.
 
 To add one, write the module, add it to PROVIDERS, and put its name in ORDER.
 """

@@ -1,25 +1,29 @@
-"""The SQLite cache: raw provider replies, and the rows that come from them."""
+"""The SQLite cache: full API replies, and the rows that come from them."""
 
-import json
 import sqlite3
 import zlib
 from contextlib import closing
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from pathlib import Path
 
+from data.calls import SHARED, Reply
 from data.model import Row
 
 PATH = Path(__file__).resolve().parent.parent / ".cache" / "data.db"
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS raw (
-    ticker TEXT, provider TEXT, fetched_at TEXT NOT NULL, body BLOB NOT NULL,
-    PRIMARY KEY (ticker, provider)
+CREATE TABLE IF NOT EXISTS replies (
+    ticker TEXT, provider TEXT, name TEXT, url TEXT NOT NULL, status INTEGER NOT NULL,
+    fetched_at TEXT NOT NULL, body BLOB NOT NULL,
+    PRIMARY KEY (ticker, provider, name)
 );
 CREATE TABLE IF NOT EXISTS rows (
     ticker TEXT, metric TEXT, span TEXT, period_end TEXT, known_on TEXT NOT NULL,
     value REAL NOT NULL, unit TEXT NOT NULL, source TEXT,
     PRIMARY KEY (ticker, metric, span, period_end, source)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS refreshes (
+    ticker TEXT, provider TEXT, finished_at TEXT NOT NULL, PRIMARY KEY (ticker, provider)
+);
 """
 
 
@@ -33,39 +37,56 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, timeout=30)
 
-    def save_raw(self, ticker, provider, raw):
-        body = zlib.compress(json.dumps(raw).encode())
-        now = datetime.now(timezone.utc).isoformat()
+    def save_replies(self, ticker, provider, replies):
+        """Keep only the newest set of replies from one provider."""
+        values = [
+            (ticker, provider, r.name, r.url, r.status, r.fetched_at.isoformat(), zlib.compress(r.body))
+            for r in replies
+        ]
         with closing(self.connect()) as db, db:
-            db.execute("INSERT OR REPLACE INTO raw VALUES (?, ?, ?, ?)", (ticker, provider, now, body))
+            db.execute("DELETE FROM replies WHERE ticker = ? AND provider = ?", (ticker, provider))
+            db.executemany("INSERT INTO replies VALUES (?, ?, ?, ?, ?, ?, ?)", values)
 
-    def load_raw(self, ticker, provider):
+    def load_replies(self, ticker, provider):
+        """Return the replies in the order of the calls."""
         with closing(self.connect()) as db:
             found = db.execute(
-                "SELECT body FROM raw WHERE ticker = ? AND provider = ?", (ticker, provider)
-            ).fetchone()
-        return json.loads(zlib.decompress(found[0])) if found else None
+                "SELECT name, url, status, body, fetched_at FROM replies"
+                " WHERE ticker = ? AND provider = ? ORDER BY fetched_at", (ticker, provider)
+            ).fetchall()
+        return [
+            Reply(name, url, status, zlib.decompress(body), datetime.fromisoformat(when))
+            for name, url, status, body, when in found
+        ]
 
-    def fetched_at(self, ticker):
-        """Return {provider: time of its last good reply}."""
+    def saved(self):
+        """Return each (ticker, provider) that has replies."""
         with closing(self.connect()) as db:
-            found = db.execute("SELECT provider, fetched_at FROM raw WHERE ticker = ?", (ticker,))
+            return db.execute(
+                "SELECT DISTINCT ticker, provider FROM replies WHERE ticker <> ?", (SHARED,)
+            ).fetchall()
+
+    def refreshed_at(self, ticker):
+        """Return {provider: time that its rows were last brought up to date}."""
+        with closing(self.connect()) as db:
+            found = db.execute("SELECT provider, finished_at FROM refreshes WHERE ticker = ?", (ticker,))
             return {provider: datetime.fromisoformat(when) for provider, when in found}
 
-    def tickers(self):
-        with closing(self.connect()) as db:
-            return [t for (t,) in db.execute("SELECT DISTINCT ticker FROM raw ORDER BY ticker")]
-
-    def replace_rows(self, ticker, source, rows):
-        """Swap all rows of one source in one transaction."""
+    def replace_rows(self, ticker, provider, rows, finished_at=None):
+        """Swap all rows of one provider in one transaction."""
         values = [
             (r.ticker, r.metric, r.span, r.period_end.isoformat(), r.known_on.isoformat(),
              r.value, r.unit, r.source)
             for r in rows
         ]
         with closing(self.connect()) as db, db:
-            db.execute("DELETE FROM rows WHERE ticker = ? AND source = ?", (ticker, source))
+            db.execute("DELETE FROM rows WHERE ticker = ? AND source = ?", (ticker, provider))
             db.executemany("INSERT INTO rows VALUES (?, ?, ?, ?, ?, ?, ?, ?)", values)
+            if finished_at:
+                db.execute(
+                    "INSERT OR REPLACE INTO refreshes VALUES (?, ?, ?)",
+                    (ticker, provider, finished_at.isoformat()),
+                )
 
     def load_rows(self, ticker):
         with closing(self.connect()) as db:

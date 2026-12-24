@@ -1,8 +1,10 @@
+import json
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from data import service
+from data import calls, service
+from data.calls import Calls
 from data.model import Row
 from data.providers import sec, yahoo
 from data.store import Store
@@ -32,8 +34,23 @@ YEAR_TO_DATE = [
 CASH = "NetCashProvidedByUsedInOperatingActivities"
 
 
+def chart(days=(), closes=(), splits=()):
+    events = {str(i): {"date": noon(day), "numerator": n, "denominator": d} for i, (day, n, d) in enumerate(splits)}
+    return {"chart": {"result": [{
+        "meta": {"currency": "USD", "gmtoffset": -18000},
+        "timestamp": [noon(day) for day in days],
+        "indicators": {"quote": [{"close": list(closes)}]},
+        "events": {"splits": events},
+    }]}}
+
+
+def noon(day):
+    return int(datetime.fromisoformat(f"{day}T17:00:00+00:00").timestamp())
+
+
 def parse(facts, splits=(), ticker="TEST"):
-    rows = sec.parse(ticker, {"companies": [facts], "splits": list(splits)})
+    replies = {"splits": chart(splits=splits), "facts 1": {"facts": {"us-gaap": facts}}, "facts 2": None}
+    rows = sec.parse(ticker, replies)
     return {(r.metric, r.span, r.period_end.isoformat()): r for r in rows}
 
 
@@ -70,7 +87,7 @@ def test_sec_adjusts_only_eps_filed_before_the_split():
         filed("2022-01-01", "2022-12-31", 8.0, "2023-02-01", "10-K"),
         filed("2023-01-01", "2023-12-31", 3.0, "2024-02-01", "10-K"),
     ]
-    found = parse(label("EarningsPerShareDiluted", rows, "USD/shares"), [["2023-06-01", 4.0]])
+    found = parse(label("EarningsPerShareDiluted", rows, "USD/shares"), [("2023-06-01", 4, 1)])
     assert [r.value for r in found.values()] == [2.0, 3.0]
 
 
@@ -125,7 +142,7 @@ def test_sec_joins_only_the_same_company():
 
 
 def test_yahoo_parse():
-    rows = yahoo.parse("TEST", {"currency": "USD", "closes": [["2024-01-02", 5.5]]})
+    rows = yahoo.parse("TEST", {"chart": chart(["2024-01-02", "2024-01-03"], [5.5, None])})
     assert rows == [make("price", "2024-01-02", 5.5, "yahoo", "day", unit="USD")]
 
 
@@ -166,16 +183,18 @@ def test_pe_uses_only_public_positive_current_eps():
 
 class Provider:
     def __init__(self):
-        self.calls, self.value, self.broken = 0, 1.0, False
+        self.count, self.value, self.broken = 0, 1.0, False
 
-    def fetch(self, ticker):
-        self.calls += 1
-        if self.broken:
-            raise OSError("down")
-        return {"value": self.value}
+    def fetch(self, ticker, calls):
+        calls.get("quote", "https://example.com/quote", {"symbol": ticker, "api_key": "secret"}, sender=self.send)
 
-    def parse(self, ticker, raw):
-        return [make(value=raw["value"], source="a")]
+    def send(self, url, params, headers):
+        self.count += 1
+        body = {"value": self.value, "extra": "a field that parse does not use"}
+        return 500 if self.broken else 200, json.dumps(body).encode()
+
+    def parse(self, ticker, replies):
+        return [make(value=replies["quote"]["value"], source="a")]
 
 
 @pytest.fixture
@@ -185,27 +204,67 @@ def provider(monkeypatch):
     return provider
 
 
-def test_cache_keeps_data_for_a_day_and_survives_an_outage(tmp_path, provider, monkeypatch):
-    store = Store(tmp_path / "data.db")
+@pytest.fixture
+def store(tmp_path):
+    return Store(tmp_path / "data.db")
+
+
+def test_cache_keeps_the_full_reply_without_secrets(store, provider):
+    service.refresh("TEST", store)
+    [reply] = store.load_replies("TEST", "a")
+    assert reply.json()["extra"]
+    assert (reply.name, reply.status) == ("quote", 200)
+    assert reply.url == "https://example.com/quote?symbol=TEST&api_key=HIDDEN"
+
+
+def test_cache_lasts_a_day_and_survives_an_outage(store, provider, monkeypatch):
     assert service.refresh("TEST", store) == {}
     service.refresh("TEST", store)
-    assert provider.calls == 1
+    assert provider.count == 1
 
     monkeypatch.setattr(service, "MAX_AGE", timedelta(0))
     provider.broken = True
-    assert service.refresh("TEST", store) == {"a": "down"}
-    assert [r.value for r in store.load_rows("TEST")] == [1.0]
+    assert service.refresh("TEST", store) == {"a": "quote: the provider answered 500"}
+    assert store.load_rows("TEST") == [make(value=1.0)]
+    assert store.load_replies("TEST", "a")[0].json()["value"] == 1.0
 
     provider.broken, provider.value = False, 2.0
     service.refresh("TEST", store)
     assert store.load_rows("TEST") == [make(value=2.0)]
-    assert datetime.now(timezone.utc) - store.fetched_at("TEST")["a"] < timedelta(minutes=1)
+    assert len(store.load_replies("TEST", "a")) == 1
 
 
-def test_reparse_uses_the_saved_reply(tmp_path, provider):
-    store = Store(tmp_path / "data.db")
+def test_a_reply_that_does_not_parse_is_saved_and_tried_again(store, provider, monkeypatch):
+    def fail(ticker, replies):
+        raise KeyError("new format")
+
+    monkeypatch.setattr(provider, "parse", fail)
+    assert "a" in service.refresh("TEST", store)
+    assert "a" in service.refresh("TEST", store)
+    assert len(store.load_replies("TEST", "a")) == 1
+
+
+def test_reparse_uses_the_saved_reply(store, provider):
     service.refresh("TEST", store)
-    provider.parse = lambda ticker, raw: [make(value=raw["value"] * 10, source="a")]
+    provider.parse = lambda ticker, replies: [make(value=replies["quote"]["value"] * 10, source="a")]
     service.reparse(store)
-    assert [r.value for r in store.load_rows("TEST")] == [10.0]
-    assert provider.calls == 1
+    assert store.load_rows("TEST") == [make(value=10.0)]
+    assert provider.count == 1
+
+
+def test_missing_and_shared_replies(store, monkeypatch):
+    sent = []
+
+    def answer(url, params, headers):
+        sent.append(url)
+        return (404, b"<html>") if "missing" in url else (200, b"{}")
+
+    monkeypatch.setattr(calls, "send", answer)
+    one = Calls("TEST", store)
+    assert one.get("m", "https://example.com/missing", missing_ok=True) is None
+    with pytest.raises(OSError):
+        one.get("m", "https://example.com/missing")
+    assert one.get_shared("map", "https://example.com/map", "a") == {}
+    assert Calls("OTHER", store).get_shared("map", "https://example.com/map", "a") == {}
+    assert sent.count("https://example.com/map") == 1
+    assert store.saved() == []

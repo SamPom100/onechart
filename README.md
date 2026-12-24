@@ -40,13 +40,21 @@ One row looks like this (`data/model.py`):
 
 ### Add a provider
 
-1. Write `data/providers/<name>.py` with `fetch(ticker)` and `parse(ticker, raw)`.
+1. Write `data/providers/<name>.py` with two functions. `fetch(ticker, calls)` makes each API call with `calls.get(name, url)`. `parse(ticker, replies)` turns the saved replies into rows.
 2. Add it to `PROVIDERS` in `data/providers/__init__.py`.
 3. Put its name in `ORDER` for each metric that it has. The first provider with a value wins, and the others check it.
 
 ### Cache
 
-`.cache/data.db` is a SQLite file. The `raw` table keeps each provider's reply, and the `rows` table keeps the format above. Data refreshes after one day. If a provider fails, the last good rows stay.
+`.cache/data.db` is a SQLite file:
+
+| Table | Contents |
+|---|---|
+| `replies` | The full reply of each API call, with its URL, status, and time. Only the newest good reply stays. |
+| `rows` | The format above, built from the replies. |
+| `refreshes` | When each provider last finished for a ticker. |
+
+Data refreshes after one day. If a provider fails, the last good replies and rows stay. API keys and tokens are removed from the saved URL.
 
 ### Fixes
 

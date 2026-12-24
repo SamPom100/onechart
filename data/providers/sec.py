@@ -5,22 +5,20 @@ year-to-date totals, and state old EPS before later splits. This module turns
 them into quarter and 12-month values.
 """
 
-import functools
-import gzip
 import itertools
 import json
 import os
 import re
-import urllib.error
-import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
-import yfinance
-
+from data.calls import USER_AGENT as DEFAULT_USER_AGENT
+from data.calls import send_yahoo
 from data.model import Row
+from data.providers import yahoo
 
-USER_AGENT = os.environ.get("SEC_USER_AGENT", "onechart/0.1")
+USER_AGENT = os.environ.get("SEC_USER_AGENT", DEFAULT_USER_AGENT)
+FILINGS_URL = "https://query2.finance.yahoo.com/v10/finance/quoteSummary/{}"
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{:010d}.json"
 TICKERS_URL = (
     "https://raw.githubusercontent.com/jadchaar/sec-cik-mapper/main/"
@@ -59,51 +57,25 @@ FIXES = json.loads((Path(__file__).parent / "sec_fixes.json").read_text())
 # Download
 
 
-def fetch_json(url):
-    request = urllib.request.Request(
-        url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        body = response.read()
-        if response.headers.get("Content-Encoding") == "gzip":
-            body = gzip.decompress(body)
-    return json.loads(body)
+def newest_cik(filings):
+    """Find the SEC company number in the filing list from Yahoo."""
+    if filings:
+        for filing in filings["quoteSummary"]["result"][0]["secFilings"]["filings"]:
+            match = re.search(r"_(\d+)$", filing.get("edgarUrl", ""))
+            if match:
+                return int(match.group(1))
+    return None
 
 
-@functools.cache
-def ticker_map():
-    return fetch_json(TICKERS_URL)
-
-
-def find_ciks(ticker, stock):
-    """Return the SEC company number, then an older one if the company has two."""
-    ciks = []
-    for filing in stock.sec_filings or []:
-        match = re.search(r"_(\d+)$", filing.get("edgarUrl", ""))
-        if match:
-            ciks.append(int(match.group(1)))
-            break
-    known = ticker_map().get(ticker)
-    if known and int(known) not in ciks:
-        ciks.append(int(known))
-    return ciks
-
-
-def fetch_company(cik):
-    try:
-        return fetch_json(FACTS_URL.format(cik))["facts"].get("us-gaap", {})
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return {}
-        raise
-
-
-def fetch(ticker):
-    stock = yfinance.Ticker(ticker)
-    return {
-        "companies": [fetch_company(cik) for cik in find_ciks(ticker, stock)],
-        "splits": [[day.date().isoformat(), float(ratio)] for day, ratio in stock.splits.items()],
-    }
+def fetch(ticker, calls):
+    yahoo.fetch_splits(ticker, calls)
+    filings = calls.get("filings", FILINGS_URL.format(ticker), {"modules": "secFilings"},
+                        sender=send_yahoo, missing_ok=True)
+    known = calls.get_shared("tickers", TICKERS_URL, "sec").get(ticker)
+    # A company that reorganized has two numbers. The newest one goes first.
+    for cik in dict.fromkeys(filter(None, [newest_cik(filings), known and int(known)])):
+        calls.get(f"facts {cik}", FACTS_URL.format(cik), headers={"User-Agent": USER_AGENT},
+                  missing_ok=True)
 
 
 # Normalize
@@ -268,8 +240,12 @@ def free_cash_flow(cash, capex, software):
     }
 
 
-def parse(ticker, raw):
-    facts = join_companies(raw["companies"])
+def parse(ticker, replies):
+    facts = join_companies(
+        [reply["facts"].get("us-gaap", {}) for name, reply in replies.items()
+         if name.startswith("facts ") and reply]
+    )
+    splits = yahoo.parse_splits(replies["splits"])
     fixes = FIXES.get(ticker, {})
     cash = measure(facts, OPERATING_CASH)
     capex = measure_capex(facts)
@@ -278,7 +254,7 @@ def parse(ticker, raw):
         capex[1].setdefault(date.fromisoformat(end), value)
 
     revenue = measure(facts, REVENUE)
-    eps = measure_eps(facts, raw["splits"])
+    eps = measure_eps(facts, splits)
     filed = filing_dates(facts)
 
     rows = []
