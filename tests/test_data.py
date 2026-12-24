@@ -1,0 +1,211 @@
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from data import service
+from data.model import Row
+from data.providers import sec, yahoo
+from data.store import Store
+
+
+def make(metric="eps", end="2024-03-31", value=1.0, source="a", span="12m", known=None, unit="USD/share"):
+    end = date.fromisoformat(end)
+    known = date.fromisoformat(known) if known else end
+    return Row("TEST", metric, span, end, known, value, unit, source)
+
+
+def filed(start, end, val, day, form="10-Q"):
+    return {"start": start, "end": end, "val": val, "filed": day, "form": form}
+
+
+def label(name, rows, unit="USD"):
+    return {name: {"units": {unit: rows}}}
+
+
+YEAR_TO_DATE = [
+    filed("2023-01-01", "2023-03-31", 10, "2023-05-01"),
+    filed("2023-01-01", "2023-06-30", 30, "2023-08-01"),
+    filed("2023-01-01", "2023-09-30", 60, "2023-11-01"),
+    filed("2023-01-01", "2023-12-31", 100, "2024-02-01", "10-K"),
+    filed("2024-01-01", "2024-03-31", 15, "2024-05-01"),
+]
+CASH = "NetCashProvidedByUsedInOperatingActivities"
+
+
+def parse(facts, splits=(), ticker="TEST"):
+    rows = sec.parse(ticker, {"companies": [facts], "splits": list(splits)})
+    return {(r.metric, r.span, r.period_end.isoformat()): r for r in rows}
+
+
+# Format
+
+
+def test_row_rejects_bad_values():
+    with pytest.raises(ValueError):
+        make(value=float("nan"))
+    with pytest.raises(ValueError):
+        make(metric="typo")
+    with pytest.raises(ValueError):
+        make(known="2024-01-01")
+
+
+# SEC
+
+
+def test_sec_splits_year_to_date_totals_into_quarters():
+    rows = parse(label("Revenues", YEAR_TO_DATE))
+    assert [rows["revenue", "quarter", f"2023-{end}"].value for end in ("03-31", "06-30", "09-30", "12-31")] == [10, 20, 30, 40]
+    assert rows["revenue", "12m", "2023-12-31"].value == 100
+    assert rows["revenue", "12m", "2024-03-31"].value == 105
+
+
+def test_sec_bridges_a_missing_quarter_and_a_label_change():
+    facts = label("Revenues", [r for r in YEAR_TO_DATE[:4] if r["end"] != "2023-06-30"])
+    facts |= label("SalesRevenueNet", YEAR_TO_DATE[4:])
+    assert parse(facts)["revenue", "12m", "2024-03-31"].value == 105
+
+
+def test_sec_adjusts_only_eps_filed_before_the_split():
+    rows = [
+        filed("2022-01-01", "2022-12-31", 8.0, "2023-02-01", "10-K"),
+        filed("2023-01-01", "2023-12-31", 3.0, "2024-02-01", "10-K"),
+    ]
+    found = parse(label("EarningsPerShareDiluted", rows, "USD/shares"), [["2023-06-01", 4.0]])
+    assert [r.value for r in found.values()] == [2.0, 3.0]
+
+
+def test_sec_uses_basic_eps_only_for_a_loss():
+    rows = [
+        filed("2022-01-01", "2022-12-31", -2.0, "2023-02-01", "10-K"),
+        filed("2023-01-01", "2023-12-31", 3.0, "2024-02-01", "10-K"),
+    ]
+    found = parse(label("EarningsPerShareBasic", rows, "USD/shares"))
+    assert [r.value for r in found.values()] == [-2.0]
+
+
+def test_sec_uses_the_first_filing():
+    again = filed("2023-01-01", "2023-03-31", 11, "2024-05-01")
+    row = parse(label("Revenues", [YEAR_TO_DATE[0], again]))["revenue", "quarter", "2023-03-31"]
+    assert (row.value, row.known_on) == (10, date(2023, 5, 1))
+
+
+def test_sec_free_cash_flow_needs_capex_and_subtracts_software():
+    facts = label(CASH, YEAR_TO_DATE)
+    assert parse(facts) == {}
+    year = YEAR_TO_DATE[3]
+    facts |= label("PaymentsToAcquirePropertyPlantAndEquipment", [year | {"val": 20}])
+    facts |= label("PaymentsToDevelopSoftware", [year | {"val": 5}])
+    assert parse(facts)["fcf", "12m", "2023-12-31"].value == 75
+
+
+def test_sec_does_not_mix_original_and_restated_values():
+    restated = [row | {"val": row["val"] * 9, "filed": "2025-02-01"} for row in YEAR_TO_DATE[3:]]
+    rows = parse(label("Revenues", [*YEAR_TO_DATE, *restated]))
+    assert rows["revenue", "12m", "2023-12-31"].value == 100
+    assert rows["revenue", "12m", "2024-03-31"].value == 105
+
+
+def test_sec_uses_the_larger_equipment_label():
+    year = YEAR_TO_DATE[3]
+    facts = label(CASH, [year])
+    facts |= label("PaymentsToAcquirePropertyPlantAndEquipment", [year | {"val": 4}])
+    facts |= label("PaymentsToAcquireProductiveAssets", [year | {"val": 20}])
+    assert parse(facts)["fcf", "12m", "2023-12-31"].value == 80
+
+
+def test_sec_joins_only_the_same_company():
+    old = label("NetIncomeLoss", YEAR_TO_DATE[:2])
+    same = label("NetIncomeLoss", YEAR_TO_DATE[1:2])
+    other = label("NetIncomeLoss", YEAR_TO_DATE[4:])
+    assert len(sec.join_companies([same, old])["NetIncomeLoss"]["units"]["USD"]) == 3
+    assert len(sec.join_companies([other, old])["NetIncomeLoss"]["units"]["USD"]) == 1
+
+
+# Yahoo
+
+
+def test_yahoo_parse():
+    rows = yahoo.parse("TEST", {"currency": "USD", "closes": [["2024-01-02", 5.5]]})
+    assert rows == [make("price", "2024-01-02", 5.5, "yahoo", "day", unit="USD")]
+
+
+# Pick and P/E
+
+
+ORDER = {"eps": ["a", "b", "c"], "price": ["a"]}
+
+
+def test_first_source_wins_and_others_check_it():
+    def result(*rows):
+        return [(row.value, row.source, check) for row, check in service.pick(rows, ORDER)]
+
+    near = dict(end="2024-03-25", source="b")
+    assert result(make()) == [(1.0, "a", "single")]
+    assert result(make(value=1.02, **near), make()) == [(1.0, "a", "agree")]
+    assert result(make(), make(value=2, **near)) == [(1.0, "a", "disagree")]
+    assert result(make(), make(value=2, **near), make(source="c")) == [(1.0, "a", "agree")]
+    assert result(make(), make(end="2023-12-31", source="b")) == [(1.0, "b", "single"), (1.0, "a", "single")]
+    assert result(make(source="not in the order")) == []
+
+
+def test_pe_uses_only_public_positive_current_eps():
+    eps = [
+        (make(end="2023-12-31", known="2024-02-01", value=2.0), "agree"),
+        (make(end="2024-03-31", known="2024-05-01", value=4.0), "single"),
+        (make(end="2024-06-30", known="2024-08-01", value=-1.0), "single"),
+    ]
+    days = ["2024-01-15", "2024-04-15", "2024-05-01", "2024-08-01", "2026-01-01"]
+    prices = [(make("price", day, 40, span="day", unit="USD"), "single") for day in days]
+    found = service.price_to_earnings(prices, eps)
+    assert [(r.period_end.isoformat(), r.value, check) for r, check in found] == [
+        ("2024-04-15", 20, "agree"), ("2024-05-01", 10, "single")]
+
+
+# Cache
+
+
+class Provider:
+    def __init__(self):
+        self.calls, self.value, self.broken = 0, 1.0, False
+
+    def fetch(self, ticker):
+        self.calls += 1
+        if self.broken:
+            raise OSError("down")
+        return {"value": self.value}
+
+    def parse(self, ticker, raw):
+        return [make(value=raw["value"], source="a")]
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    provider = Provider()
+    monkeypatch.setattr(service, "PROVIDERS", {"a": provider})
+    return provider
+
+
+def test_cache_keeps_data_for_a_day_and_survives_an_outage(tmp_path, provider, monkeypatch):
+    store = Store(tmp_path / "data.db")
+    assert service.refresh("TEST", store) == {}
+    service.refresh("TEST", store)
+    assert provider.calls == 1
+
+    monkeypatch.setattr(service, "MAX_AGE", timedelta(0))
+    provider.broken = True
+    assert service.refresh("TEST", store) == {"a": "down"}
+    assert [r.value for r in store.load_rows("TEST")] == [1.0]
+
+    provider.broken, provider.value = False, 2.0
+    service.refresh("TEST", store)
+    assert store.load_rows("TEST") == [make(value=2.0)]
+    assert datetime.now(timezone.utc) - store.fetched_at("TEST")["a"] < timedelta(minutes=1)
+
+
+def test_reparse_uses_the_saved_reply(tmp_path, provider):
+    store = Store(tmp_path / "data.db")
+    service.refresh("TEST", store)
+    provider.parse = lambda ticker, raw: [make(value=raw["value"] * 10, source="a")]
+    service.reparse(store)
+    assert [r.value for r in store.load_rows("TEST")] == [10.0]
+    assert provider.calls == 1

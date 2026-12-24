@@ -10,20 +10,47 @@ Open http://localhost:5090 and type a ticker. You need [uv](https://docs.astral.
 
 Click a series to hide it. Move the pointer over the chart to read a day.
 
-## Data
+## Data layer
 
-Prices come from Yahoo Finance through `yfinance`. Financials come from one of two sources:
+The `data/` package gives every value in one format. The page above does not use it yet.
 
-| Source | Cost | Notes |
-|---|---|---|
-| SEC (default) | Free, no key | Raw company filings. Some companies have gaps, and spin-offs can give wrong totals. |
-| [Sharadar](https://sharadar.com/pricing) | Paid | Normalized and split-adjusted. Set `SHARADAR_API_KEY`. |
+```bash
+uv run python -m data AAPL          # summary
+uv run python -m data AAPL --json   # the full reply
+uv run python -m data --reparse     # build all rows again, with no downloads
+```
 
-`SHARADAR_API_KEY=test-api-key ./run.sh` tries Sharadar for the Dow 30, with 5 years of data.
+One row looks like this (`data/model.py`):
 
-- Revenue and free cash flow are totals for the last 12 months.
-- P/E uses the diluted earnings that were public on that day, adjusted for later splits.
-- A missing value stays empty. The chart never estimates one.
+| Field | Meaning |
+|---|---|
+| `metric` | `price`, `revenue`, `fcf`, `eps`, or `pe` |
+| `span` | `day`, `quarter`, or `12m` |
+| `period_end` | Last day of the period |
+| `known_on` | Day that the value became public |
+| `value`, `unit` | Full dollars, dollars per share, or a ratio |
+| `source` | Provider name |
+| `check` | `agree`, `disagree`, or `single` when no other provider has it |
+
+- Each value is what the company first reported, not a later restatement.
+- Per-share values use today's share count, so splits do not show as jumps.
+- Free cash flow is operating cash less equipment and capitalized software.
+- P/E is the price divided by the 12-month diluted EPS that was public on that day.
+- A missing value has no row.
+
+### Add a provider
+
+1. Write `data/providers/<name>.py` with `fetch(ticker)` and `parse(ticker, raw)`.
+2. Add it to `PROVIDERS` in `data/providers/__init__.py`.
+3. Put its name in `ORDER` for each metric that it has. The first provider with a value wins, and the others check it.
+
+### Cache
+
+`.cache/data.db` is a SQLite file. The `raw` table keeps each provider's reply, and the `rows` table keeps the format above. Data refreshes after one day. If a provider fails, the last good rows stay.
+
+### Fixes
+
+`data/providers/sec_fixes.json` holds the few values that the SEC API lacks. Nvidia and Amazon used their own label for equipment spending in some periods. Those totals come from Alpha Vantage and from later filings.
 
 ## Settings
 
@@ -36,5 +63,5 @@ Prices come from Yahoo Finance through `yfinance`. Financials come from one of t
 ## Tests
 
 ```bash
-uv run --with pytest --with yfinance python -m pytest
+uv run pytest
 ```
