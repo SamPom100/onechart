@@ -34,22 +34,8 @@ YEAR_TO_DATE = [
 CASH = "NetCashProvidedByUsedInOperatingActivities"
 
 
-def chart(days=(), closes=(), splits=()):
-    events = {str(i): {"date": noon(day), "numerator": n, "denominator": d} for i, (day, n, d) in enumerate(splits)}
-    return {"chart": {"result": [{
-        "meta": {"currency": "USD", "gmtoffset": -18000},
-        "timestamp": [noon(day) for day in days],
-        "indicators": {"quote": [{"close": list(closes)}]},
-        "events": {"splits": events},
-    }]}}
-
-
-def noon(day):
-    return int(datetime.fromisoformat(f"{day}T17:00:00+00:00").timestamp())
-
-
 def parse(facts, splits=(), ticker="TEST"):
-    replies = {"splits": chart(splits=splits), "facts 1": {"facts": {"us-gaap": facts}}, "facts 2": None}
+    replies = {"splits": splits, "facts 1": {"facts": {"us-gaap": facts}}, "facts 2": None}
     rows = sec.parse(ticker, replies)
     return {(r.metric, r.span, r.period_end.isoformat()): r for r in rows}
 
@@ -87,7 +73,7 @@ def test_sec_adjusts_only_eps_filed_before_the_split():
         filed("2022-01-01", "2022-12-31", 8.0, "2023-02-01", "10-K"),
         filed("2023-01-01", "2023-12-31", 3.0, "2024-02-01", "10-K"),
     ]
-    found = parse(label("EarningsPerShareDiluted", rows, "USD/shares"), [("2023-06-01", 4, 1)])
+    found = parse(label("EarningsPerShareDiluted", rows, "USD/shares"), [["2023-06-01T00:00:00-04:00", 4.0]])
     assert [r.value for r in found.values()] == [2.0, 3.0]
 
 
@@ -142,7 +128,9 @@ def test_sec_joins_only_the_same_company():
 
 
 def test_yahoo_parse():
-    rows = yahoo.parse("TEST", {"chart": chart(["2024-01-02", "2024-01-03"], [5.5, None])})
+    days = ["2024-01-02T00:00:00-05:00", "2024-01-03T00:00:00-05:00"]
+    table = {"columns": ["Open", "Close"], "index": days, "data": [[5.0, 5.5], [6.0, None]]}
+    rows = yahoo.parse("TEST", {"history": {"table": table, "metadata": {"currency": "USD"}}})
     assert rows == [make("price", "2024-01-02", 5.5, "yahoo", "day", unit="USD")]
 
 
@@ -186,7 +174,7 @@ class Provider:
         self.count, self.value, self.broken = 0, 1.0, False
 
     def fetch(self, ticker, calls):
-        calls.get("quote", "https://example.com/quote", {"symbol": ticker, "api_key": "secret"}, sender=self.send)
+        calls.get("quote", "https://example.com/quote", {"symbol": ticker, "api_key": "secret"})
 
     def send(self, url, params, headers):
         self.count += 1
@@ -201,6 +189,7 @@ class Provider:
 def provider(monkeypatch):
     provider = Provider()
     monkeypatch.setattr(service, "PROVIDERS", {"a": provider})
+    monkeypatch.setattr(calls, "send", provider.send)
     return provider
 
 
@@ -250,6 +239,15 @@ def test_reparse_uses_the_saved_reply(store, provider):
     service.reparse(store)
     assert store.load_rows("TEST") == [make(value=10.0)]
     assert provider.count == 1
+
+
+def test_keep_saves_a_client_answer(store):
+    one = Calls("TEST", store)
+    answer = {"day": date(2024, 1, 2), "volume": 7}
+    assert one.keep("history", "client.history()", answer) == {"day": "2024-01-02", "volume": 7}
+    assert one.keep("filings", "client.filings()", None) is None
+    store.save_replies("TEST", "a", one.replies)
+    assert store.load_replies("TEST", "a") == one.replies
 
 
 def test_missing_and_shared_replies(store, monkeypatch):

@@ -13,12 +13,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from data.calls import USER_AGENT as DEFAULT_USER_AGENT
-from data.calls import send_yahoo
 from data.model import Row
 from data.providers import yahoo
 
 USER_AGENT = os.environ.get("SEC_USER_AGENT", DEFAULT_USER_AGENT)
-FILINGS_URL = "https://query2.finance.yahoo.com/v10/finance/quoteSummary/{}"
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{:010d}.json"
 TICKERS_URL = (
     "https://raw.githubusercontent.com/jadchaar/sec-cik-mapper/main/"
@@ -59,18 +57,16 @@ FIXES = json.loads((Path(__file__).parent / "sec_fixes.json").read_text())
 
 def newest_cik(filings):
     """Find the SEC company number in the filing list from Yahoo."""
-    if filings:
-        for filing in filings["quoteSummary"]["result"][0]["secFilings"]["filings"]:
-            match = re.search(r"_(\d+)$", filing.get("edgarUrl", ""))
-            if match:
-                return int(match.group(1))
+    for filing in filings or []:
+        match = re.search(r"_(\d+)$", filing.get("edgarUrl", ""))
+        if match:
+            return int(match.group(1))
     return None
 
 
 def fetch(ticker, calls):
     yahoo.fetch_splits(ticker, calls)
-    filings = calls.get("filings", FILINGS_URL.format(ticker), {"modules": "secFilings"},
-                        sender=send_yahoo, missing_ok=True)
+    filings = yahoo.fetch_filings(ticker, calls)
     known = calls.get_shared("tickers", TICKERS_URL, "sec").get(ticker)
     # A company that reorganized has two numbers. The newest one goes first.
     for cik in dict.fromkeys(filter(None, [newest_cik(filings), known and int(known)])):

@@ -1,4 +1,4 @@
-"""Every download goes through here, so the cache gets each full reply."""
+"""Every answer from a provider goes through here, so the cache keeps all of it."""
 
 import gzip
 import json
@@ -8,19 +8,17 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from yfinance.data import YfData
-
 USER_AGENT = "onechart/0.1"
-SECRETS = {"api_key", "api_token", "apikey", "crumb", "token"}
+SECRETS = {"api_key", "api_token", "apikey", "token"}
 SHARED = "*"  # the ticker name for a reply that all tickers use
 
 
 @dataclass(frozen=True)
 class Reply:
-    """One API reply, exactly as the provider sent it."""
+    """One full answer from a web API or a client library."""
 
     name: str
-    url: str
+    url: str  # or the library call, such as yfinance.Ticker("NET").get_splits()
     status: int
     body: bytes
     fetched_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -47,12 +45,6 @@ def send(url, params, headers):
         return response.status, body
 
 
-def send_yahoo(url, params, headers):
-    """Download from Yahoo. yfinance supplies the cookie and token that Yahoo wants."""
-    response = YfData().get(url, params=params)
-    return response.status_code, response.content
-
-
 def with_query(url, params):
     return f"{url}?{urllib.parse.urlencode(params)}" if params else url
 
@@ -65,17 +57,23 @@ class Calls:
         self.store = store
         self.replies = []
 
-    def get(self, name, url, params=None, headers=None, sender=None, missing_ok=False):
+    def get(self, name, url, params=None, headers=None, missing_ok=False):
         """Make a call and keep its reply under `name`. Return the decoded JSON.
 
         A 404 raises an error unless `missing_ok` is set. Then it gives None.
         """
         params = params or {}
-        status, body = (sender or send)(url, params, headers or {})
+        status, body = send(url, params, headers or {})
         if status != 200 and not (status == 404 and missing_ok):
             raise OSError(f"{name}: the provider answered {status}")
         public = {key: "HIDDEN" if key in SECRETS else value for key, value in params.items()}
         self.replies.append(Reply(name, with_query(url, public), status, body))
+        return self.replies[-1].json()
+
+    def keep(self, name, call, answer):
+        """Save the answer of a client library under `name`. Return it as JSON data."""
+        body = json.dumps(answer, default=str).encode()
+        self.replies.append(Reply(name, call, 200, body))
         return self.replies[-1].json()
 
     def get_shared(self, name, url, provider, max_age=timedelta(days=30)):

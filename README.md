@@ -40,7 +40,7 @@ One row looks like this (`data/model.py`):
 
 ### Add a provider
 
-1. Write `data/providers/<name>.py` with two functions. `fetch(ticker, calls)` makes each API call with `calls.get(name, url)`. `parse(ticker, replies)` turns the saved replies into rows.
+1. Write `data/providers/<name>.py` with two functions. `fetch(ticker, calls)` gets each answer with `calls.get(name, url)`, or saves the answer of a client library such as `yfinance` with `calls.keep`. `parse(ticker, replies)` turns the saved replies into rows.
 2. Add it to `PROVIDERS` in `data/providers/__init__.py`.
 3. Put its name in `ORDER` for each metric that it has. The first provider with a value wins, and the others check it.
 
@@ -50,7 +50,7 @@ One row looks like this (`data/model.py`):
 
 | Table | Contents |
 |---|---|
-| `replies` | The full reply of each API call, with its URL, status, and time. Only the newest good reply stays. |
+| `replies` | The full answer of each API or client call, with its URL or call, status, and time. Only the newest good reply stays. |
 | `rows` | The format above, built from the replies. |
 | `refreshes` | When each provider last finished for a ticker. |
 

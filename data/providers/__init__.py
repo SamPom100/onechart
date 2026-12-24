@@ -2,7 +2,8 @@
 
 A provider is a module with two functions:
 
-    fetch(ticker, calls)      make each API call with calls.get(name, url)
+    fetch(ticker, calls)      get each answer with calls.get(name, url), or save
+                              the answer of a client library with calls.keep
     parse(ticker, replies)    turn {name: decoded reply} into a list of Row
 
 The cache saves each full reply between the two steps. parse makes no calls.
