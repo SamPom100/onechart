@@ -1,6 +1,6 @@
 # onechart
 
-One chart for one stock: price with revenue, free cash flow, and P/E.
+One chart for one stock. It shows the price for the last 5 years.
 
 ```bash
 ./run.sh
@@ -8,11 +8,11 @@ One chart for one stock: price with revenue, free cash flow, and P/E.
 
 Open http://localhost:5090 and type a ticker. You need [uv](https://docs.astral.sh/uv/).
 
-Click a series to hide it. Move the pointer over the chart to read a day.
+Move the pointer over the chart to read a day. The arrow keys also work, and Shift moves one month.
 
 ## Data layer
 
-The `data/` package gives every value in one format. The page above does not use it yet.
+The `data/` package gives every value in one format. The page reads the same rows from `/api/<ticker>`.
 
 ```bash
 uv run python -m data AAPL          # summary
