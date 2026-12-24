@@ -132,6 +132,12 @@ def quarters_and_years(values):
     Each value is what the company first reported for that period, not a later
     restatement. That is what a buyer knew, and it never mixes the two versions.
     """
+    # Some reports label a full-year total as if it were one quarter.
+    full_years = {(end, value) for _, start, end, value in values if is_year((end - start).days)}
+    values = [
+        (filed, start, end, value) for filed, start, end, value in values
+        if not (value and is_quarter((end - start).days) and (end, value) in full_years)
+    ]
     quarters, trailing, known = {}, {}, {}
     for filed, group in itertools.groupby(values, key=lambda value: value[0]):
         group = list(group)

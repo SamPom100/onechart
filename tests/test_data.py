@@ -108,6 +108,12 @@ def test_sec_does_not_mix_original_and_restated_values():
     assert rows["revenue", "12m", "2024-03-31"].value == 105
 
 
+def test_sec_ignores_a_full_year_total_labeled_as_a_quarter():
+    wrong = filed("2023-10-01", "2023-12-31", 100, "2024-02-01", "10-K")
+    rows = parse(label("Revenues", [*YEAR_TO_DATE, wrong]))
+    assert rows["revenue", "quarter", "2023-12-31"].value == 40
+
+
 def test_sec_uses_the_larger_equipment_label():
     year = YEAR_TO_DATE[3]
     facts = label(CASH, [year])
