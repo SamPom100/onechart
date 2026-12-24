@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>onechart</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#ffffff, #191919);
+  --ink: light-dark(#191919, #efefef);
+  --muted: light-dark(#666666, #9c9c9c);
+  --line: light-dark(#e6e6e6, #333333);
+  --revenue: light-dark(#257de0, #338ced);
+  --pe: light-dark(#f47230, #e76624);
+  --fcf: light-dark(#00b894, #00a888);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; gap: 14px; padding: 20px 24px 12px;
+  background: var(--page); color: var(--ink);
+  font: 14px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+header, #series { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+button, input { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 8px; background: none; }
+input { width: 116px; height: 40px; padding: 0 12px; font-size: 18px; font-weight: 600; text-transform: uppercase; }
+h1 { margin: 0; font-size: 18px; font-weight: 600; }
+#ranges { display: flex; gap: 6px; margin-left: auto; }
+#ranges button { height: 40px; min-width: 48px; color: var(--muted); }
+#ranges button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); }
+#series button { display: grid; grid-template-columns: 14px auto; gap: 0 8px; align-items: center; min-width: 148px; padding: 7px 14px 7px 12px; text-align: left; cursor: pointer; }
+#series button[aria-pressed="false"] { opacity: .45; }
+#series .key { height: 4px; border-radius: 2px; background: var(--color); }
+#series .bar { height: 14px; border-radius: 3px; }
+#series .name { color: var(--muted); font-size: 12px; }
+#series .value { grid-column: 2; font-size: 18px; font-weight: 600; }
+#when { color: var(--muted); }
+button:focus-visible, input:focus-visible, svg:focus-visible { outline: 2px solid var(--revenue); outline-offset: 2px; }
+main { position: relative; flex: 1; min-height: 280px; }
+svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; }
+svg text { fill: var(--muted); font-size: 12px; }
+main.loading svg { opacity: .35; }
+#message { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 16px; pointer-events: none; }
+footer { color: var(--muted); font-size: 12px; min-height: 17px; }
+</style>
+</head>
+<body>
+<header>
+  <form id="search"><input id="ticker" aria-label="Ticker" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false"></form>
+  <h1 id="name"></h1>
+  <div id="ranges" role="group" aria-label="Time range"></div>
+</header>
+<div id="series" role="group" aria-label="Lines and bars"></div>
+<main id="main">
+  <svg id="chart" tabindex="0" role="img" aria-label="Stock price with revenue, free cash flow, and P/E. Use the left and right arrow keys to read values."></svg>
+  <div id="message" role="status"></div>
+</main>
+<footer id="notes"></footer>
+<script>
+const $ = id => document.getElementById(id);
+const DAY = 864e5;
+const RANGES = { "3Y": 3, "5Y": 5, "10Y": 10, "Max": 99 };
+const SERIES = {
+  price: { name: "Price", color: "var(--ink)" },
+  pe: { name: "P/E", color: "var(--pe)" },
+  revenue: { name: "Revenue, 12 months", color: "var(--revenue)", bar: true },
+  fcf: { name: "Free cash flow, 12 months", color: "var(--fcf)", bar: true },
+};
+const state = { range: "10Y", hidden: new Set(), data: null, view: null, request: 0 };
+
+try {
+  const saved = JSON.parse(localStorage.onechart);
+  if (RANGES[saved.range]) state.range = saved.range;
+  state.hidden = new Set(saved.hidden.filter(id => SERIES[id]));
+} catch {}
+const save = () => {
+  try { localStorage.onechart = JSON.stringify({ range: state.range, hidden: [...state.hidden] }); } catch {}
+};
+
+const time = text => Date.parse(text);
+const day = t => new Date(t).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+const month = t => new Date(t).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", year: "numeric" });
+
+function big(value) {
+  const size = Math.abs(value);
+  const [unit, suffix] = size >= 1e12 ? [1e12, "T"] : size >= 1e9 ? [1e9, "B"] : size >= 1e6 ? [1e6, "M"] : [1, ""];
+  const short = size / unit;
+  return (value < 0 ? "−$" : "$") + short.toFixed(short >= 100 || short === 0 ? 0 : short >= 10 ? 1 : 2) + suffix;
+}
+function money(value) {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: state.data.currency }).format(value);
+}
+const FORMAT = { price: money, pe: v => v.toFixed(1), revenue: big, fcf: big };
+
+function element(tag, attributes, parent, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const key in attributes) node.setAttribute(key, attributes[key]);
+  if (text !== undefined) node.textContent = text;
+  parent.append(node);
+  return node;
+}
+
+function niceStep(max, count) {
+  const rough = max / count;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  return power * [1, 2, 2.5, 5, 10].find(step => step * power >= rough);
+}
+
+function lastIndex(times, t) {
+  let low = 0, high = times.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (times[middle] <= t) low = middle + 1; else high = middle;
+  }
+  return low - 1;
+}
+
+function draw() {
+  const svg = $("chart");
+  svg.replaceChildren();
+  state.view = null;
+  const data = state.data;
+  if (!data) return;
+
+  const shown = id => !state.hidden.has(id);
+  const width = svg.clientWidth, height = svg.clientHeight;
+  const last = data.times.at(-1);
+  const cutoff = new Date(last);
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - RANGES[state.range]);
+  const from = Math.max(data.times[0], cutoff.getTime());
+  const first = Math.max(0, lastIndex(data.times, from - 1) + 1);
+  const periods = data.periods.filter(p => p.t >= from);
+
+  const bars = ["revenue", "fcf"].filter(id => shown(id) && periods.some(p => p[id] != null));
+  const pes = shown("pe") ? data.pe.slice(first).filter(v => v != null) : [];
+  const hasPrice = shown("price");
+
+  const small = width < 640;
+  const left = bars.length ? (small ? 52 : 56) : 8;
+  const peWidth = pes.length ? (small ? 30 : 42) : 0;
+  const right = (hasPrice ? (small ? 42 : 56) : 8) + peWidth;
+  const top = 26, bottom = height - 26;
+  const x = t => left + (t - from) / (last - from) * (width - left - right);
+
+  const amounts = periods.flatMap(p => bars.map(id => p[id])).filter(v => v != null);
+  const highest = Math.max(0, ...amounts), lowest = Math.min(0, ...amounts);
+  const below = highest > 0 ? Math.min(0.4, -lowest / (highest - lowest)) : lowest < 0 ? 0.4 : 0;
+  const zero = bottom - below * (bottom - top);
+  const scale = max => v => zero - v / max * (zero - top);
+
+  const barMax = Math.max(highest, below ? -lowest * (1 - below) / below : 0) * 1.04 || 1;
+  const priceMax = Math.max(...data.price.slice(first)) * 1.04;
+  const sorted = [...pes].sort((a, b) => a - b);
+  const middle = sorted[sorted.length >> 1] || 1;
+  const peMax = pes.length ? Math.min(sorted.at(-1), middle * 3) * 1.04 : 1;
+  const y = { price: scale(priceMax), pe: scale(peMax), revenue: scale(barMax), fcf: scale(barMax) };
+
+  const plot = element("g", {}, svg);
+  const axis = (max, id, at, anchor, format, title, edge = at, edgeAnchor = anchor) => {
+    const step = niceStep(max, Math.max(3, Math.floor((zero - top) / 80)));
+    for (let v = 0; v <= max; v += step) {
+      element("text", { x: at, y: y[id](v) + 4, "text-anchor": anchor }, svg, format(v));
+    }
+    element("text", { x: edge, y: 11, "text-anchor": edgeAnchor, "font-weight": 600 }, svg, title);
+  };
+  const grid = (max, id) => {
+    const step = niceStep(max, Math.max(3, Math.floor((zero - top) / 80)));
+    for (let v = 0; v <= max; v += step) {
+      element("line", { x1: left, x2: width - right, y1: y[id](v), y2: y[id](v), stroke: "var(--line)" }, plot);
+    }
+  };
+  const lead = hasPrice ? ["price", priceMax] : bars.length ? ["revenue", barMax] : pes.length ? ["pe", peMax] : null;
+  if (lead) grid(lead[1], lead[0]);
+
+  if (bars.length) axis(barMax, "revenue", left - 8, "end", v => big(v).replace(/\.0+(?=[A-Z])/, ""), bars.length > 1 ? "Rev, FCF" : bars[0] === "fcf" ? "FCF" : "Rev", 0, "start");
+  if (hasPrice) axis(priceMax, "price", width - right + 8, "start", v => v.toLocaleString("en-US"), "Price");
+  if (pes.length) axis(peMax, "pe", width - 2, "end", v => v.toLocaleString("en-US"), "P/E");
+
+  const startYear = new Date(from).getUTCFullYear() + 1, endYear = new Date(last).getUTCFullYear();
+  const every = Math.ceil((endYear - startYear + 1) / Math.max(2, (width - left - right) / 60));
+  for (let year = startYear; year <= endYear; year += every) {
+    element("text", { x: Math.max(16, x(Date.UTC(year, 0, 1))), y: height - 6, "text-anchor": "middle" }, svg, year);
+  }
+
+  const clip = element("clipPath", { id: "clip" }, element("defs", {}, svg));
+  element("rect", { x: left, y: top, width: Math.max(0, width - left - right), height: bottom - top }, clip);
+
+  const slot = x(from + 91 * DAY) - x(from);
+  const layer = element("g", { "clip-path": "url(#clip)" }, svg);
+  for (const id of bars) {
+    const wide = Math.max(1, id === "revenue" ? slot - 2 : bars.length > 1 ? (slot - 2) * 0.55 : slot - 2);
+    for (const p of periods) {
+      if (p[id] == null) continue;
+      const end = y[id](p[id]);
+      element("rect", {
+        x: x(p.t) - slot / 2 - wide / 2, width: wide,
+        y: Math.min(end, zero), height: Math.abs(end - zero),
+        rx: Math.min(2, wide / 4), fill: SERIES[id].color, "fill-opacity": id === "revenue" ? 0.28 : 0.75,
+      }, layer);
+    }
+  }
+  element("line", { x1: left, x2: width - right, y1: zero, y2: zero, stroke: "var(--muted)" }, svg);
+
+  const path = (values, id) => {
+    let d = "", pen = false;
+    for (let i = first; i < values.length; i++) {
+      if (values[i] == null) { pen = false; continue; }
+      d += `${pen ? "L" : "M"}${x(data.times[i]).toFixed(1)} ${y[id](values[i]).toFixed(1)}`;
+      pen = true;
+    }
+    return d;
+  };
+  const line = (values, id) => {
+    const d = path(values, id);
+    const base = { d, fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round" };
+    element("path", { ...base, stroke: "var(--page)", "stroke-width": 5, "stroke-opacity": 0.8 }, layer);
+    element("path", { ...base, stroke: SERIES[id].color, "stroke-width": 2 }, layer);
+  };
+  if (pes.length) line(data.pe, "pe");
+  if (hasPrice) line(data.price, "price");
+
+  const cursor = element("g", { visibility: "hidden" }, svg);
+  const hair = element("line", { y1: top, y2: bottom, stroke: "var(--muted)" }, cursor);
+  const dots = {};
+  for (const id of ["pe", "price"]) {
+    dots[id] = element("circle", { r: 5, fill: SERIES[id].color, stroke: "var(--page)", "stroke-width": 2 }, cursor);
+  }
+  state.view = { x, y, from, last, first, left, right, width, cursor, hair, dots, hasPrice, hasPe: pes.length > 0, peMax };
+
+  const notes = [];
+  if (!data.periods.length) notes.push(`No quarterly US filings found for ${data.ticker}, so only the price shows.`);
+  else {
+    const gaps = [["revenue", "revenue"], ["fcf", "free cash flow"], ["eps", "P/E"]]
+      .filter(([id]) => periods.some(p => p[id] == null)).map(([, label]) => label);
+    if (gaps.length) notes.push(`Some quarters have no ${gaps.join(" or ")} in the filings.`);
+    if (pes.length && sorted.at(-1) > peMax) notes.push(`P/E goes above the chart, up to ${Math.round(sorted.at(-1)).toLocaleString("en-US")}.`);
+  }
+  notes.push(`Each scale starts at zero. Financials: ${data.source}. Prices: Yahoo.`);
+  $("notes").textContent = notes.join(" ");
+}
+
+function read(index) {
+  const data = state.data;
+  if (!data) return;
+  const latest = index == null;
+  const i = latest ? data.times.length - 1 : index;
+  const t = data.times[i];
+  const next = data.periods.find(p => p.t >= t);
+  const period = next && next.t - t < 100 * DAY ? next : data.periods.at(-1);
+  const values = { price: data.price[i], pe: data.pe[i], revenue: period?.revenue, fcf: period?.fcf };
+  for (const id in SERIES) {
+    $("value-" + id).textContent = values[id] == null ? "None" : FORMAT[id](values[id]);
+  }
+  $("when").textContent = day(t) + (period ? `, financials to ${month(period.t)}` : "");
+
+  const view = state.view;
+  if (!view) return;
+  view.cursor.setAttribute("visibility", latest ? "hidden" : "visible");
+  if (latest) return;
+  view.hair.setAttribute("x1", view.x(t));
+  view.hair.setAttribute("x2", view.x(t));
+  for (const [id, on] of [["price", view.hasPrice], ["pe", view.hasPe && values.pe <= view.peMax]]) {
+    const visible = on && values[id] != null;
+    view.dots[id].setAttribute("visibility", visible ? "inherit" : "hidden");
+    if (visible) {
+      view.dots[id].setAttribute("cx", view.x(t));
+      view.dots[id].setAttribute("cy", view.y[id](values[id]));
+    }
+  }
+}
+
+async function load(ticker) {
+  const symbol = ticker.trim().toUpperCase();
+  if (!symbol) return;
+  const request = ++state.request;
+  $("main").classList.add("loading");
+  $("message").textContent = `Loading ${symbol}`;
+  let data, error;
+  try {
+    const response = await fetch("/api/" + encodeURIComponent(symbol));
+    const body = await response.json();
+    if (response.ok) data = body; else error = body.error;
+  } catch {
+    error = "The server does not answer. Start it with ./run.sh.";
+  }
+  if (request !== state.request) return;
+  $("main").classList.remove("loading");
+  $("message").textContent = error || "";
+  if (error) {
+    state.data = null;
+    $("name").textContent = symbol;
+    $("notes").textContent = $("when").textContent = "";
+    for (const id in SERIES) $("value-" + id).textContent = "None";
+    return draw();
+  }
+  data.times = data.days.map(time);
+  for (const p of data.periods) p.t = time(p.end);
+  state.data = data;
+  $("ticker").value = data.ticker;
+  $("name").textContent = data.name;
+  document.title = `${data.ticker} · onechart`;
+  draw();
+  read();
+}
+
+for (const id in SERIES) {
+  const { name, color, bar } = SERIES[id];
+  const button = document.createElement("button");
+  button.type = "button";
+  button.style.setProperty("--color", color);
+  button.setAttribute("aria-pressed", !state.hidden.has(id));
+  for (const [kind, text] of [[bar ? "key bar" : "key", ""], ["name", name], ["value", "None"]]) {
+    const span = document.createElement("span");
+    span.className = kind;
+    span.textContent = text;
+    if (kind === "value") span.id = "value-" + id;
+    button.append(span);
+  }
+  button.onclick = () => {
+    if (!state.hidden.delete(id)) state.hidden.add(id);
+    button.setAttribute("aria-pressed", !state.hidden.has(id));
+    save(); draw(); read();
+  };
+  $("series").append(button);
+}
+const when = document.createElement("span");
+when.id = "when";
+$("series").append(when);
+
+for (const range in RANGES) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = range;
+  button.setAttribute("aria-pressed", range === state.range);
+  button.onclick = () => {
+    state.range = range;
+    for (const other of $("ranges").children) other.setAttribute("aria-pressed", other === button);
+    save(); draw(); read();
+  };
+  $("ranges").append(button);
+}
+
+let index = null;
+const chart = $("chart");
+chart.onpointermove = event => {
+  const view = state.view;
+  if (!view) return;
+  const share = (event.offsetX - view.left) / (view.width - view.left - view.right);
+  const t = view.from + Math.min(1, Math.max(0, share)) * (view.last - view.from);
+  index = Math.max(view.first, lastIndex(state.data.times, t));
+  read(index);
+};
+chart.onpointerleave = chart.onblur = () => { index = null; read(); };
+chart.onkeydown = event => {
+  const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!move || !state.view) return;
+  event.preventDefault();
+  const end = state.data.times.length - 1;
+  index = Math.min(end, Math.max(state.view.first, (index ?? end) + move * (event.shiftKey ? 63 : 5)));
+  read(index);
+};
+
+$("search").onsubmit = event => {
+  event.preventDefault();
+  const symbol = $("ticker").value.trim().toUpperCase();
+  if (location.hash.slice(1) === symbol) load(symbol); else location.hash = symbol;
+  $("ticker").blur();
+};
+document.addEventListener("keydown", event => {
+  const typing = /^[a-z]$/i.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey;
+  if (typing && document.activeElement !== $("ticker")) $("ticker").focus();
+});
+$("ticker").onclick = $("ticker").onfocus = event => event.target.select();
+window.onhashchange = () => load(decodeURIComponent(location.hash.slice(1)));
+new ResizeObserver(() => { draw(); read(index); }).observe($("main"));
+
+const start = decodeURIComponent(location.hash.slice(1)) || "AAPL";
+$("ticker").value = start;
+load(start);
+</script>
+</body>
+</html>
