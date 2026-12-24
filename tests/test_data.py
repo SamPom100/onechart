@@ -131,6 +131,8 @@ def test_yahoo_parse():
     days = ["2024-01-02T00:00:00-05:00", "2024-01-03T00:00:00-05:00"]
     table = {"columns": ["Open", "Close"], "index": days, "data": [[5.0, 5.5], [6.0, None]]}
     rows = yahoo.parse("TEST", {"history": {"table": table, "metadata": {"currency": "USD"}}})
+    assert yahoo.company_name({"history": {"metadata": {"shortName": "Test"}}}) == "Test"
+    assert yahoo.company_name({}) is None
     assert rows == [make("price", "2024-01-02", 5.5, "yahoo", "day", unit="USD")]
 
 

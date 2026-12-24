@@ -51,6 +51,11 @@ def parse_splits(reply):
     return [(moment[:10], ratio) for moment, ratio in reply]
 
 
+def company_name(replies):
+    metadata = replies["history"]["metadata"] if "history" in replies else {}
+    return metadata.get("longName") or metadata.get("shortName")
+
+
 def parse(ticker, replies):
     history = replies["history"]
     table, unit = history["table"], history["metadata"]["currency"]

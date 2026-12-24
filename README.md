@@ -8,7 +8,7 @@ One chart for one stock. It shows the price for the last 5 years.
 
 Open http://localhost:5090 and type a ticker. You need [uv](https://docs.astral.sh/uv/).
 
-Move the pointer over the chart to read a day. The arrow keys also work, and Shift moves one month.
+The line has one point for each week. Move the pointer over it to read a week. The arrow keys also work, and Shift moves 13 weeks.
 
 ## Data layer
 

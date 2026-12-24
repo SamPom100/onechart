@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from data.calls import Calls
 from data.model import Row
-from data.providers import ORDER, PROVIDERS
+from data.providers import ORDER, PROVIDERS, yahoo
 from data.store import Store
 
 MAX_AGE = timedelta(days=1)
@@ -40,10 +40,13 @@ def refresh(ticker, store, force=False):
     return errors
 
 
+def saved_replies(ticker, name, store):
+    return {reply.name: reply.json() for reply in store.load_replies(ticker, name)}
+
+
 def parse(ticker, name, store):
     """Build rows from the saved replies of one provider."""
-    replies = {reply.name: reply.json() for reply in store.load_replies(ticker, name)}
-    return PROVIDERS[name].parse(ticker, replies)
+    return PROVIDERS[name].parse(ticker, saved_replies(ticker, name, store))
 
 
 def reparse(store):
@@ -131,6 +134,7 @@ def load(ticker, store=None):
     picked += price_to_earnings(prices, eps)
     return {
         "ticker": ticker,
+        "name": yahoo.company_name(saved_replies(ticker, "yahoo", store)),
         "refreshed_at": {name: when.isoformat() for name, when in store.refreshed_at(ticker).items()},
         "errors": errors,
         "rows": [row.to_json() | {"check": check} for row, check in picked],
