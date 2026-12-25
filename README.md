@@ -1,52 +1,32 @@
 # onechart
 
-Type a stock ticker and see on one page how the company is doing, and if its price is high compared with its own past.
+Plots a stock's price against its normal P/E range, with revenue, profit, and free cash flow underneath.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/aapl-dark.png">
-  <img alt="The page for Apple, more expensive than its own past" src="docs/aapl-light.png">
+  <img alt="AAPL" src="docs/aapl-light.png">
 </picture>
-
-Microsoft on the same day was cheaper than its own past, and Meta was in line with it:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/msft-dark.png">
-  <img alt="The page for Microsoft, cheaper than its own past" src="docs/msft-light.png">
+  <img alt="MSFT" src="docs/msft-light.png">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/meta-dark.png">
-  <img alt="The page for Meta, in line with its own past" src="docs/meta-light.png">
+  <img alt="META" src="docs/meta-light.png">
 </picture>
 
-## Run it
-
-You need [uv](https://docs.astral.sh/uv/).
+## Usage
 
 ```bash
 ./run.sh
 ```
 
-Open http://localhost:5090. Set `HOST` or `PORT` to change the address. The tests run with `uv run pytest`.
+Then open http://localhost:5090 and type a ticker. Needs [uv](https://docs.astral.sh/uv/).
 
-## Read it
+The gray band is the middle half of the stock's P/E over the last 5 years, multiplied by its earnings per share. Below the band means it's cheap compared to its own history. Hover over the band to see the math.
 
-The gray band is what the stock would cost at its normal P/E. "Normal" is where the P/E was for half of the last 5 years. The line gets stronger in color as the P/E goes up. Point at the band to see how it is calculated.
+Don't trade on it. In a backtest of 397 large companies from 2015 to 2025, the "cheap" ones beat the median stock 51% of the time.
 
-The lower chart shows revenue, operating profit, and the cash that is left after equipment and stock pay to staff. Point at any week to see its numbers. Point at a title to see what it means.
-
-"Cheaper than its own past" is not advice to buy. An earlier version was tested on 397 large companies from 2015 to 2025, and the cheaper stocks beat the typical company 51% of the time.
-
-Banks and index funds show different numbers because debt or profit means something else for them. Most foreign companies show only a price.
-
-## Where the data comes from
-
-Everything is free. Company figures come from SEC filings, as first reported. Yahoo Finance has the prices and analyst estimates, and it fills gaps in the filings. The S&P 500 history is Robert Shiller's table. Answers stay in `.cache/data.db` for a day.
-
-To see the numbers behind a page:
-
-```bash
-uv run python -m data AAPL
-```
-
-To add a source, copy one of the modules in `data/providers/` and register it in `data/providers/__init__.py`. The row format is in `data/model.py`, and the rules for each number are next to the code that calculates it.
+Data comes from SEC filings and Yahoo Finance. No API keys.
