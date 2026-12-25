@@ -12,7 +12,7 @@
   --ink: light-dark(#0c0d0e, #f5f6f7);
   --muted: light-dark(#63686e, #949aa3);
   --grid: light-dark(#ececee, #23272e);
-  --sales: light-dark(#b9cbf3, #2f4270);
+  --revenue: light-dark(#2f63d8, #7c9ff5);
   --cash: light-dark(#0b9c86, #2dd4bf);
   --burn: light-dark(#d92f41, #ff4d57);
   --middle: light-dark(#8b9097, #f0f2f4);
@@ -38,7 +38,7 @@ body {
 h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
 h1 span, #detail { color: var(--muted); font-weight: 400; }
 #price { min-height: 1em; margin: 6px 0 8px; font-size: clamp(32px, min(7vh, 10vw), 60px); font-weight: 600; line-height: 1; letter-spacing: -.035em; }
-#detail { min-height: 1.4em; }
+#detail { min-height: 1.4em; white-space: nowrap; }
 form { position: relative; align-self: flex-end; width: 220px; margin-left: auto; }
 form svg { position: absolute; left: 15px; top: 14px; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
 input { width: 100%; height: 44px; padding: 0 18px 0 40px; border: 0; border-radius: 22px; background: var(--fill); color: inherit; font: inherit; }
@@ -47,24 +47,23 @@ input::placeholder { color: var(--muted); opacity: 1; }
 :focus { outline: none; }
 input:focus-visible, #chart:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 
-.key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-height: 20px; margin: clamp(8px, 2.4vh, 26px) 0 8px; font-size: 13px; color: var(--muted); }
-.key span { display: inline-flex; flex: none; align-items: center; gap: 7px; }
-.key i { width: 12px; height: 10px; border-radius: 2px; }
-.key .steps { gap: 0; }
-.key .steps i { width: 20px; border-radius: 0; }
-main, #money-section { display: flex; flex-direction: column; min-height: 0; }
-main { flex: 1; transition: opacity .15s; }
+.panel { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; margin-top: clamp(8px, 2.4vh, 24px); }
+.panel h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.panel p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 18px; margin: 1px 0 8px; font-size: 13px; color: var(--muted); }
+.key { display: inline-flex; align-items: center; gap: 7px; }
+.key i { display: flex; }
+.key b { width: 18px; height: 8px; }
+main { display: flex; flex-direction: column; flex: 1; min-height: 0; transition: opacity .15s; }
 main.loading { opacity: .35; }
-svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action: none; }
-#chart { flex-grow: 3; cursor: crosshair; }
-#money-section { flex: 2.6 1 0; }
+svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action: none; cursor: crosshair; }
+#price-panel { flex-grow: 1.25; }
 .plot text { fill: var(--muted); font-size: 13px; }
-.plot .value { fill: var(--ink); font-weight: 600; }
-.plot .halo { paint-order: stroke; stroke: var(--page); stroke-width: 4px; stroke-linejoin: round; }
+.plot .value { font-size: 17px; font-weight: 600; }
 #message { margin: auto; text-align: center; color: var(--muted); font-size: 18px; }
-#message:empty, #note:empty { display: none; }
+#message:empty, #note:empty, .panel h2:empty, .panel p:empty { display: none; }
 #note { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
-@media (max-width: 520px) { #money-section { flex-grow: 3; } }
+@media (max-width: 520px) { #detail { font-size: 14px; } .plot text { font-size: 12px; } .plot .value { font-size: 15px; } }
+@media (max-height: 640px) { .panel p { display: none; } .panel h2 { margin-bottom: 4px; font-size: 15px; } }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -83,11 +82,15 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
   </div>
   <div id="message" role="status"></div>
   <main id="main" hidden>
-    <div class="key" id="price-key"></div>
-    <svg class="plot" id="chart" tabindex="0" role="img" aria-label="Weekly stock price for the last 5 years, colored by its price multiple. Use the left and right arrow keys to read a week."></svg>
-    <section id="money-section">
-      <div class="key" id="money-key"></div>
-      <svg class="plot" id="money" role="img" aria-label="Revenue and free cash flow for each of the last 5 years"></svg>
+    <section class="panel" id="price-panel">
+      <h2 id="price-title"></h2>
+      <p id="price-text"></p>
+      <svg class="plot" id="chart" tabindex="0" role="img" aria-label="Weekly stock price for the last 5 years, with its usual price range. Use the left and right arrow keys to read a week."></svg>
+    </section>
+    <section class="panel" id="money-panel">
+      <h2 id="money-title"></h2>
+      <p id="money-text">Revenue and free cash flow, 12-month totals</p>
+      <svg class="plot" id="money" role="img" aria-label="Revenue and free cash flow for the last 5 years"></svg>
     </section>
     <p id="note"></p>
   </main>
@@ -95,16 +98,15 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
 <script>
 const YEARS = 5;
 const DAY = 864e5;
-const RIGHT = 62; // room for the price labels
 const STEPS = 5;
 const $ = id => document.getElementById(id);
 const chart = $("chart"), money = $("money");
 
 let points = [];     // [{time, value, multiple, step}], one for each week, oldest first
-let years = [];      // [{time, sales, growth, cash}], oldest first
-let multiple = null; // {name} of the multiple that colors the line
+let revenue = [], cash = []; // [{time, value}], 12-month totals, oldest first
+let multiple = null; // {name, low, high}: the multiple that colors the line, and its usual range
 let currency = "USD";
-let view = null;     // the scale and the marks that follow the pointer
+let view = null;     // the scales and the marks that follow the pointer
 let selected = null; // the index of the week under the pointer
 let request = 0;
 
@@ -131,17 +133,6 @@ function add(parent, tag, attributes = {}, text = "") {
   return node;
 }
 
-function legend(id, items) {
-  $(id).replaceChildren(...items.map(({ colors, label }) => {
-    const item = document.createElement("span");
-    const box = document.createElement("span");
-    if (colors.length > 1) box.className = "steps";
-    for (const color of colors) box.append(Object.assign(document.createElement("i"), { style: `background: ${color}` }));
-    item.append(box, label);
-    return item;
-  }));
-}
-
 // Data
 
 const rowsOf = (reply, metric, span) => reply.rows
@@ -157,41 +148,29 @@ function weekly(rows) {
   return recent.filter((row, i) => i === 0 || i === recent.length - 1 || week(row) !== week(recent[i + 1]));
 }
 
-// P/E, unless profits are missing or near zero for part of the time. Then price to sales.
+// P/E, unless profits are missing or near zero for part of the time. Then price to revenue.
 function chooseMultiple(reply, prices) {
+  const at = (sorted, share) => sorted[Math.floor(share * (sorted.length - 1))];
   const read = (metric, name) => {
     const byDay = new Map(rowsOf(reply, metric, "day").map(row => [row.time, row.value]));
     const values = prices.map(point => byDay.get(point.time) ?? null);
     const sorted = values.filter(value => value !== null).sort((a, b) => a - b);
-    return { name, values, sorted, covered: sorted.length / prices.length };
+    return { name, values, sorted, covered: sorted.length / prices.length, low: at(sorted, 0.25), high: at(sorted, 0.75) };
   };
-  const at = (sorted, share) => sorted[Math.floor(share * (sorted.length - 1))];
-  const earnings = read("pe", "P/E"), sales = read("ps", "Price to sales");
+  const earnings = read("pe", "P/E"), sales = read("ps", "Price to revenue");
   const steady = earnings.covered >= 0.95 && at(earnings.sorted, 0.9) < 6 * at(earnings.sorted, 0.1);
   if (steady || earnings.covered > sales.covered) return earnings;
   return sales.covered ? sales : null;
 }
 
-// The newest 12 months, and the same date in the years before it.
-function yearly(reply) {
-  const sales = rowsOf(reply, "revenue", "12m"), cash = rowsOf(reply, "fcf", "12m");
-  const near = (rows, time) => rows.find(row => Math.abs(row.time - time) <= 16 * DAY);
-  const found = [];
-  let row = sales.at(-1);
-  while (row && found.length < YEARS) {
-    const before = near(sales, row.time - 365 * DAY);
-    found.unshift({
-      time: row.time,
-      sales: row.value,
-      growth: before && before.value > 0 ? row.value / before.value - 1 : null,
-      cash: near(cash, row.time)?.value ?? null,
-    });
-    row = before;
-  }
-  return found;
+// The 12-month totals on the page, and the one before it so that the line starts at the left edge.
+function totals(reply, metric) {
+  const rows = rowsOf(reply, metric, "12m");
+  const inside = rows.findIndex(row => row.time >= points[0].time);
+  return inside < 0 ? [] : rows.slice(Math.max(0, inside - 1));
 }
 
-// Price chart
+// Charts
 
 function niceStep(range, count) {
   const rough = range / count;
@@ -199,45 +178,118 @@ function niceStep(range, count) {
   return power * [1, 2, 2.5, 5, 10].find(step => step * power >= rough);
 }
 
-function drawPrice() {
-  chart.replaceChildren();
-  view = null;
-  const values = points.map(point => point.value);
-  const highest = Math.max(...values), lowest = Math.min(...values);
-  const range = (highest - lowest) || highest;
-  const floor = Math.max(0, lowest - range * 0.06);
-  const width = chart.clientWidth, height = chart.clientHeight;
-  const top = 22, bottom = height - 28, right = width - RIGHT;
+// The scales, the dollar lines, and the years that the two charts share.
+function frame(svg, lowest, highest, lines, text) {
+  svg.replaceChildren();
+  const width = svg.clientWidth, height = svg.clientHeight, small = width < 520;
+  const left = small ? 50 : 56, right = width - (small ? 98 : 126), top = 8, bottom = height - 26;
   const first = points[0].time, last = points.at(-1).time;
-  const x = time => (time - first) / ((last - first) || 1) * right;
-  const y = value => bottom - (value - floor) / (highest - floor) * (bottom - top);
-
-  const step = niceStep(range, 5), digits = step < 1 ? 2 : 0;
-  for (let value = Math.ceil(floor / step) * step; value <= highest; value += step) {
-    add(chart, "line", { x1: 0, x2: right, y1: y(value), y2: y(value), stroke: "var(--grid)" });
-    add(chart, "text", { x: right + 12, y: y(value) + 4.5 }, dollars(value, digits));
+  const x = time => left + (time - first) / ((last - first) || 1) * (right - left);
+  const y = value => bottom - (value - lowest) / ((highest - lowest) || 1) * (bottom - top);
+  const step = niceStep(highest - lowest, Math.min(lines, Math.max(2, (bottom - top) / 34)));
+  for (let i = Math.ceil(lowest / step); i * step <= highest; i++) {
+    const at = y(i * step);
+    add(svg, "line", { x1: left, x2: right, y1: at, y2: at, stroke: i ? "var(--grid)" : "var(--muted)" });
+    add(svg, "text", { x: left - 8, y: at + 4, "text-anchor": "end" }, text(i * step, step));
   }
   for (let year = new Date(first).getUTCFullYear() + 1; year <= new Date(last).getUTCFullYear(); year++) {
     const at = x(Date.UTC(year, 0, 1));
-    if (at > 18 && at < right - 18) add(chart, "text", { x: at, y: height - 4, "text-anchor": "middle" }, year);
+    if (at > left + 18 && at < right - 14) add(svg, "text", { x: at, y: height - 4, "text-anchor": "middle" }, year);
   }
+  const clip = (id, from, to) => add(add(svg, "clipPath", { id }), "rect", { x: left, width: Math.max(0, right - left), y: from, height: Math.max(0, to - from) });
+  return { svg, x, y, left, right, top, bottom, clip };
+}
 
-  const spot = point => `${x(point.time).toFixed(1)} ${y(point.value).toFixed(1)}`;
-  for (let i = 1; i < points.length;) {
-    const step = points[i].step;
-    let line = `M${spot(points[i - 1])}`;
-    for (; i < points.length && points[i].step === step; i++) line += `L${spot(points[i])}`;
+// The line and the dots that follow the pointer, and the values at the right edge.
+function follow(plot) {
+  const hair = add(plot.svg, "line", { y1: plot.top, y2: plot.bottom, stroke: "var(--muted)", "stroke-opacity": 0.6 });
+  return { ...plot, hair, marks: add(plot.svg, "g") };
+}
+
+function mark(plot, time, moving, items) {
+  plot.hair.setAttribute("visibility", moving ? "visible" : "hidden");
+  for (const end of ["x1", "x2"]) plot.hair.setAttribute(end, plot.x(time));
+  plot.marks.replaceChildren();
+  const space = 36, lowest = plot.bottom - 14;
+  const labels = items.map(item => ({ ...item, at: Math.max(plot.top + 8, item.at) })).sort((a, b) => a.at - b.at);
+  labels.forEach((label, i) => { if (i) label.at = Math.max(label.at, labels[i - 1].at + space); });
+  labels.reverse().forEach((label, i) => { label.at = Math.min(label.at, i ? labels[i - 1].at - space : lowest); });
+  for (const { dot, at, color, value, name } of labels) {
+    if (dot) add(plot.marks, "circle", { cx: dot[0], cy: dot[1], r: 5, fill: color, stroke: "var(--page)", "stroke-width": 2 });
+    add(plot.marks, "text", { x: plot.right + 14, y: at + 3, class: "value", style: `fill: ${color}` }, value);
+    add(plot.marks, "text", { x: plot.right + 14, y: at + 18 }, name);
+  }
+}
+
+const colorOf = point => point.step === null ? "var(--muted)" : `var(--step-${point.step})`;
+
+// What the stock costs at the low and high end of its usual multiple.
+const usual = point => [multiple.low, multiple.high].map(value => point.value / point.multiple * value);
+
+function drawPrice() {
+  const known = points.filter(point => point.multiple !== null);
+  const peak = Math.max(...points.map(point => point.value));
+  const highest = Math.min(peak * 1.45, Math.max(peak, ...known.map(point => usual(point)[1]))) * 1.03;
+  const plot = frame(chart, 0, highest, 5, (value, step) => dollars(value, step < 1 ? 2 : 0));
+  const { x, y } = plot;
+  const spot = (time, value) => `${x(time).toFixed(1)} ${y(value).toFixed(1)}`;
+
+  plot.clip("price-area", plot.top, plot.bottom);
+  if (known.length > 1) {
+    const edge = end => known.map(point => spot(point.time, usual(point)[end]));
     add(chart, "path", {
-      d: line, fill: "none", stroke: step === null ? "var(--muted)" : `var(--step-${step})`,
-      "stroke-width": 3, "stroke-linejoin": "round", "stroke-linecap": "round",
+      d: `M${edge(0).join("L")}L${edge(1).reverse().join("L")}Z`,
+      fill: "var(--ink)", "fill-opacity": 0.11, "clip-path": "url(#price-area)",
     });
   }
-  view = {
-    x, y, right,
-    hair: add(chart, "line", { y1: 20, y2: bottom, stroke: "var(--muted)", "stroke-opacity": 0.6 }),
-    date: add(chart, "text", { y: 13, "text-anchor": "middle" }),
-    dot: add(chart, "circle", { r: 6, stroke: "var(--page)", "stroke-width": 2.5 }),
-  };
+  for (let i = 1; i < points.length;) {
+    const color = colorOf(points[i]);
+    let line = `M${spot(points[i - 1].time, points[i - 1].value)}`;
+    for (; i < points.length && colorOf(points[i]) === color; i++) line += `L${spot(points[i].time, points[i].value)}`;
+    add(chart, "path", { d: line, fill: "none", stroke: color, "stroke-width": 3, "stroke-linejoin": "round", "stroke-linecap": "round" });
+  }
+  return follow(plot);
+}
+
+// A curve through every point that never bends past one.
+function curve(spots) {
+  const last = spots.length - 1;
+  const gap = spots.slice(1).map((spot, i) => spot[0] - spots[i][0]);
+  const slope = spots.slice(1).map((spot, i) => (spot[1] - spots[i][1]) / gap[i]);
+  const lean = spots.map((_, i) => {
+    if (i === 0 || i === last) return slope[i ? last - 1 : 0] ?? 0;
+    const before = slope[i - 1], after = slope[i];
+    if (before * after <= 0) return 0;
+    return 3 * (gap[i - 1] + gap[i]) / ((2 * gap[i] + gap[i - 1]) / before + (gap[i] + 2 * gap[i - 1]) / after);
+  });
+  const text = (...values) => values.map(value => value.toFixed(1)).join(" ");
+  return `M${text(...spots[0])}` + gap.map((width, i) => {
+    const [x, y] = spots[i], [endX, endY] = spots[i + 1], third = width / 3;
+    return `C${text(x + third, y + lean[i] * third, endX - third, endY - lean[i + 1] * third, endX, endY)}`;
+  }).join("");
+}
+
+function drawMoney() {
+  if (!revenue.length) return null;
+  const values = [...revenue, ...cash].map(row => row.value);
+  const plot = frame(money, Math.min(0, ...values) * 1.08, Math.max(...values) * 1.05, 5, value => value ? big(value).replace(".0", "") : "$0");
+  const zero = plot.y(0);
+  const spots = rows => rows.map(row => [plot.x(row.time), plot.y(row.value)]);
+  const line = (d, color, clip) => add(money, "path", { d, fill: "none", stroke: color, "stroke-width": 3, "clip-path": `url(#${clip})` });
+
+  plot.clip("money-area", 0, plot.bottom + 4);
+  plot.clip("made", 0, zero);
+  plot.clip("burned", zero, plot.bottom + 4);
+  if (cash.length) {
+    const path = curve(spots(cash));
+    const area = `${path}L${plot.x(cash.at(-1).time)} ${zero}L${plot.x(cash[0].time)} ${zero}Z`;
+    for (const [clip, color] of [["made", "var(--cash)"], ["burned", "var(--burn)"]]) {
+      add(money, "path", { d: area, fill: color, "fill-opacity": 0.16, "clip-path": `url(#${clip})` });
+      line(path, color, clip);
+    }
+  }
+  line(curve(spots(revenue)), "var(--revenue)", "money-area");
+  return follow(plot);
 }
 
 function read(index) {
@@ -245,65 +297,68 @@ function read(index) {
   const point = points[index ?? points.length - 1], first = points[0];
   if (!point || !view) return;
 
-  const change = point.value / first.value - 1;
+  const change = point.value / first.value - 1, moving = index !== null;
   const parts = [`${signed(change, Math.abs(change * 100).toFixed(Math.abs(change) < 0.1 ? 1 : 0))}% since ${day(first.time)}`];
   if (multiple && point.multiple !== null) parts.push(`${multiple.name} ${ratio(point.multiple)}`);
+  if (moving) parts[0] = day(point.time);
   $("price").textContent = dollars(point.value);
   $("detail").textContent = parts.join("  ·  ");
 
-  const at = view.x(point.time);
-  view.dot.setAttribute("cx", at);
-  view.dot.setAttribute("cy", view.y(point.value));
-  view.dot.setAttribute("fill", point.step === null ? "var(--muted)" : `var(--step-${point.step})`);
-  for (const mark of [view.hair, view.date]) mark.setAttribute("visibility", index === null ? "hidden" : "visible");
-  view.hair.setAttribute("x1", at);
-  view.hair.setAttribute("x2", at);
-  view.date.setAttribute("x", Math.min(view.right, Math.max(42, at)));
-  view.date.textContent = day(point.time);
-}
+  const { x, y } = view.price;
+  const whole = value => dollars(value, value < 10 ? 2 : 0);
+  const prices = [{
+    dot: [x(point.time), y(point.value)], at: y(point.value), color: colorOf(point),
+    value: whole(point.value), name: moving ? "Price" : "Price now",
+  }];
+  if (multiple && point.multiple !== null) {
+    const [low, high] = usual(point);
+    prices.push({ at: y((low + high) / 2), color: "var(--muted)", value: `${whole(low)}–${whole(high).replace(/^\D+/, "")}`, name: "Usual range" });
+  }
+  mark(view.price, point.time, moving, prices);
 
-// Sales and cash chart
-
-function drawMoney() {
-  money.replaceChildren();
-  $("money-section").hidden = !years.length;
-  if (!years.length) return;
-
-  const width = money.clientWidth, height = money.clientHeight, right = width - RIGHT;
-  const small = right < 520;
-  const highest = Math.max(...years.map(year => year.sales));
-  const lowest = Math.min(0, ...years.map(year => year.cash ?? 0));
-  const roomy = height >= 120;
-  const top = small && roomy ? 40 : 24, bottom = height - (lowest < 0 ? 46 : 30);
-  const y = value => bottom - (value - lowest) / (highest - lowest) * (bottom - top);
-  const slot = right / years.length, wide = Math.min(slot * 0.74, 150), zero = y(0);
-  const label = (x, y, text, strong = true) => add(money, "text", {
-    x, y, "text-anchor": "middle", class: strong ? "value halo" : "halo",
-  }, text);
-
-  years.forEach((year, i) => {
-    const x = slot * (i + 0.5), salesTop = y(year.sales);
-    add(money, "rect", { x: x - wide / 2, width: wide, y: salesTop, height: zero - salesTop, rx: 3, fill: "var(--sales)" });
-    if (year.cash !== null) {
-      const cashAt = y(year.cash), burned = year.cash < 0;
-      add(money, "rect", {
-        x: x - wide * 0.28, width: wide * 0.56, y: Math.min(zero, cashAt), height: Math.max(1.5, Math.abs(zero - cashAt)),
-        rx: 2, fill: burned ? "var(--burn)" : "var(--cash)",
-      });
-      label(x, burned ? cashAt + 15 : cashAt - 6, big(year.cash));
-    }
-    // Lift the sales label when the cash label is in its place.
-    const crowded = year.cash > 0 && y(year.cash) - salesTop < 16;
-    const at = crowded ? y(year.cash) - 23 : salesTop - 8;
-    const growth = year.growth === null ? "" : `${signed(year.growth, Math.abs(year.growth * 100).toFixed(0))}%`;
-    label(x, at, small || !growth ? big(year.sales) : `${big(year.sales)}  ${growth}`);
-    if (small && roomy && growth) label(x, at - 15, growth, false);
-    label(x, height - 4, date(year.time, { month: "short", year: small ? "2-digit" : "numeric" }), false);
+  if (!view.money) return;
+  const totals = [[revenue, "Revenue"], [cash, "Free cash flow"]].flatMap(([rows, name]) => {
+    const row = rows.findLast(row => row.time <= point.time);
+    if (!row) return [];
+    const at = view.money.y(row.value);
+    const color = name === "Revenue" ? "var(--revenue)" : row.value < 0 ? "var(--burn)" : "var(--cash)";
+    return [{ dot: row.time < points[0].time ? null : [view.money.x(row.time), at], at, color, value: big(row.value), name }];
   });
-  add(money, "line", { x1: 0, x2: right, y1: zero, y2: zero, stroke: "var(--muted)" });
+  mark(view.money, point.time, moving, totals);
 }
 
 // Loading
+
+function titles(company) {
+  const name = company.replace(/[,.]? (Inc|Incorporated|Corporation|Corp|Company|Holdings|Platforms|plc|Ltd|Limited)\b.*$/i, "");
+  const now = points.at(-1).multiple;
+  $("price-title").textContent = !multiple ? ""
+    : now === null ? `No ${multiple.name} today for ${name}`
+    : now < multiple.low ? `Cheaper than usual for ${name}`
+    : now > multiple.high ? `More expensive than usual for ${name}`
+    : `Usual price for ${name}`;
+  $("price-text").replaceChildren();
+  if (multiple) {
+    const age = (points.at(-1).time - points[0].time) / (365 * DAY);
+    const span = age > YEARS - 0.1 ? `the last ${YEARS} years` : `the time since ${date(points[0].time, { month: "short", year: "numeric" })}`;
+    const text = document.createElement("span"), key = document.createElement("span"), steps = document.createElement("i");
+    text.textContent = `${now === null ? "" : `${multiple.name} is ${ratio(now)}. `}For half of ${span} it was ${ratio(multiple.low)} to ${ratio(multiple.high)}. The gray band is that range in dollars.`;
+    key.className = "key";
+    for (let i = 0; i < STEPS; i++) steps.append(Object.assign(document.createElement("b"), { style: `background: var(--step-${i})` }));
+    key.append("Low", steps, `High ${multiple.name.replace("Price", "price")}`);
+    $("price-text").append(text, key);
+  }
+
+  const latest = revenue.at(-1), parts = [];
+  const before = latest && revenue.findLast(row => Math.abs(latest.time - 365 * DAY - row.time) <= 16 * DAY);
+  if (before && before.value > 0) {
+    const growth = Math.round((latest.value / before.value - 1) * 100);
+    parts.push(growth ? `Revenue ${growth < 0 ? "fell" : "grew"} ${Math.abs(growth)}% in a year.` : "Revenue did not change in a year.");
+  }
+  const kept = latest && cash.at(-1)?.time === latest.time ? cash.at(-1).value : null;
+  if (kept !== null) parts.push(kept < 0 ? "It burns cash." : `It keeps ${Math.round(kept / latest.value * 100)}¢ of each $1 as cash.`);
+  $("money-title").textContent = parts.join(" ") || "Revenue";
+}
 
 function show(reply, prices) {
   currency = reply.rows.find(row => row.metric === "price").unit;
@@ -315,25 +370,19 @@ function show(reply, prices) {
     const rank = value === null ? null : sorted.filter(other => other < value).length / sorted.length;
     return { ...point, multiple: value, step: rank === null ? null : Math.min(STEPS - 1, Math.floor(rank * STEPS)) };
   });
-  years = yearly(reply);
+  revenue = totals(reply, "revenue");
+  cash = totals(reply, "fcf");
 
   document.title = `${reply.ticker} · onechart`;
   $("name").replaceChildren(reply.name || reply.ticker);
   if (reply.name) $("name").append(Object.assign(document.createElement("span"), { textContent: ` ${reply.ticker}` }));
 
-  const colors = Array.from({ length: STEPS }, (_, i) => `var(--step-${i})`);
-  legend("price-key", multiple ? [{
-    colors, label: `${multiple.name}, from ${ratio(sorted[0])} (low) to ${ratio(sorted.at(-1))} (high)`,
-  }] : []);
-  legend("money-key", [
-    { colors: ["var(--sales)"], label: "Revenue, 12 months" },
-    ...(years.some(year => year.cash >= 0 && year.cash !== null) ? [{ colors: ["var(--cash)"], label: "Free cash flow" }] : []),
-    ...(years.some(year => year.cash < 0) ? [{ colors: ["var(--burn)"], label: "Cash burned" }] : []),
-  ]);
+  titles(reply.name || reply.ticker);
 
   const notes = [];
-  if (!years.length) notes.push("The SEC has no revenue figures for this ticker.");
-  else if (years.some(year => year.cash === null)) notes.push("Some years have no free cash flow figure.");
+  if (!revenue.length) notes.push("The SEC has no revenue figures for this ticker.");
+  else if (!cash.length) notes.push("The SEC has no free cash flow figure for this company.");
+  if (revenue.length && !multiple) notes.push("There is no usable P/E for this company, so there is no usual range.");
   for (const source in reply.errors) {
     const saved = reply.refreshed_at[source];
     notes.push(`${source === "sec" ? "The SEC" : "Yahoo"} did not answer.${saved ? ` Its data is from ${day(Date.parse(saved))}.` : ""}`);
@@ -343,8 +392,8 @@ function show(reply, prices) {
 
 function draw() {
   if ($("main").hidden) return;
-  drawPrice();
-  drawMoney();
+  $("money-panel").hidden = !revenue.length;
+  view = { price: drawPrice(), money: drawMoney() };
   read(selected);
 }
 
@@ -393,16 +442,17 @@ document.addEventListener("keydown", event => {
   if (letter && document.activeElement !== $("ticker")) $("ticker").focus();
 });
 
-chart.onpointermove = event => {
+chart.onpointermove = money.onpointermove = event => {
   if (!view) return;
-  const time = points[0].time + event.offsetX / view.right * (points.at(-1).time - points[0].time);
+  const { left, right } = view.price, first = points[0].time;
+  const time = first + (event.offsetX - left) / (right - left) * (points.at(-1).time - first);
   let nearest = 0;
   points.forEach((point, i) => {
     if (Math.abs(point.time - time) < Math.abs(points[nearest].time - time)) nearest = i;
   });
   read(nearest);
 };
-chart.onpointerleave = chart.onblur = () => read(null);
+chart.onpointerleave = money.onpointerleave = chart.onblur = () => read(null);
 chart.onkeydown = event => {
   const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
   if (!move || !view) return;

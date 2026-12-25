@@ -2,8 +2,10 @@
 
 Two charts for one stock, for the last 5 years:
 
-- **Price.** The color shows the P/E: green when it is low for this company, red when it is high. A company with little or no profit uses price to sales.
+- **Price.** The gray band is the usual price range: the middle half of the P/E values from these 5 years, multiplied by the earnings per share at each date. The color shows the P/E: green when it is low for this company, red when it is high. A company with little or no profit uses price to revenue.
 - **Revenue and free cash flow** in dollars, for each 12 months. Red below the line means that the company burned cash.
+
+The band compares a company only with its own past. It does not show what the stock is worth.
 
 ```bash
 ./run.sh
