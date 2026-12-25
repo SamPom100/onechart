@@ -4,7 +4,11 @@ import math
 from dataclasses import asdict, dataclass
 from datetime import date
 
-METRICS = {"price", "revenue", "fcf", "eps", "shares", "pe", "ps"}
+METRICS = {
+    "price", "revenue", "operating_income", "fcf", "stock_pay", "eps", "shares",
+    "debt", "cash", "equity",
+    "pe", "ps", "fcf_after_stock_pay", "net_debt", "roic",
+}
 SPANS = {"day", "quarter", "12m"}
 
 

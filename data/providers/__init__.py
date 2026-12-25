@@ -19,7 +19,12 @@ PROVIDERS = {"yahoo": yahoo, "sec": sec}
 ORDER = {
     "price": ["yahoo"],
     "revenue": ["sec"],
+    "operating_income": ["sec"],
     "fcf": ["sec"],
+    "stock_pay": ["sec"],
     "eps": ["sec"],
     "shares": ["sec"],
+    "debt": ["sec"],
+    "cash": ["sec"],
+    "equity": ["sec"],
 }

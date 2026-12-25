@@ -19,7 +19,7 @@ def summarize(reply):
         series.setdefault((row["metric"], row["span"]), []).append(row)
     for (metric, span), rows in series.items():
         first, last = rows[0], rows[-1]
-        print(f"  {metric:8}{span:8}{len(rows):5} rows  {first['period_end']} to {last['period_end']}"
+        print(f"  {metric:20}{span:8}{len(rows):5} rows  {first['period_end']} to {last['period_end']}"
               f"  latest {last['value']:,.2f} {last['unit']}  {last['source']}, {last['check']}")
 
 

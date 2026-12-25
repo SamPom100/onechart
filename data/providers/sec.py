@@ -1,4 +1,4 @@
-"""Revenue, free cash flow, diluted EPS, and share count from SEC company filings.
+"""Income, cash flow, debt, and share figures from SEC company filings.
 
 Filings are not uniform. Companies change labels, report cash flow only as
 year-to-date totals, and state old EPS before later splits. This module turns
@@ -49,6 +49,57 @@ SHARES = [
     "WeightedAverageNumberOfShareOutstandingBasicAndDiluted",
     "WeightedAverageNumberOfSharesOutstandingBasic",
 ]
+OPERATING_INCOME = ["OperatingIncomeLoss"]
+STOCK_PAY = ["ShareBasedCompensation"]
+
+# Balance sheet. The first label that has a value on a day wins.
+DEBT_LATER = [
+    "LongTermDebtNoncurrent",
+    "LongTermNotesAndLoans",
+    "LongTermDebtAndCapitalLeaseObligations",
+    "SeniorLongTermNotes",
+    "LongTermNotesPayable",
+    "ConvertibleDebtNoncurrent",
+    "ConvertibleLongTermNotesPayable",
+    "UnsecuredLongTermDebt",
+    "OtherLongTermDebtNoncurrent",
+    "LongTermDebt",
+]
+DEBT_ALL = ["DebtLongtermAndShorttermCombinedAmount"]
+DEBT_SOON = ["DebtCurrent"]
+# The two parts of DEBT_SOON, for a company that lists them apart.
+DEBT_SOON_LONG_TERM = [
+    "LongTermDebtCurrent",
+    "LongTermDebtAndCapitalLeaseObligationsCurrent",
+    "ConvertibleDebtCurrent",
+    "ConvertibleNotesPayableCurrent",
+    "NotesPayableCurrent",
+    "SeniorNotesCurrent",
+]
+DEBT_SOON_SHORT_TERM = ["ShortTermBorrowings", "CommercialPaper", "OtherShortTermBorrowings"]
+INTEREST = [
+    "InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestPaidNet",
+]
+CASH = ["CashAndCashEquivalentsAtCarryingValue"]
+INVESTMENTS = [
+    "ShortTermInvestments",
+    "MarketableSecuritiesCurrent",
+    "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+    "AvailableForSaleSecuritiesCurrent",
+    "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent",
+    "DebtSecuritiesCurrent",
+    "OtherShortTermInvestments",
+    "HeldToMaturitySecuritiesCurrent",
+]
+EQUITY = [
+    "StockholdersEquity",
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+]
+# A bank or broker has one of these. Customer money makes its debt and cash hard to compare.
+BANK = [
+    "Deposits", "RevenuesNetOfInterestExpense", "IncreaseDecreaseInSecuritiesLoanedTransactions",
+]
+
 FORMS = ("10-", "20-F", "40-F")
 
 # The SEC gives the smallest companies 90 days to file a 10-K.
@@ -266,6 +317,63 @@ def free_cash_flow(cash, capex, software):
     }
 
 
+def balance(facts, labels):
+    """Return {day: value} from the balance sheet, as first reported."""
+    found = {}
+    for label in reversed(labels):
+        rows = facts.get(label, {}).get("units", {}).get("USD", [])
+        by_day = {}
+        for row in sorted(rows, key=lambda row: row["filed"]):
+            if "start" not in row and row["form"].startswith(FORMS):
+                by_day.setdefault(date.fromisoformat(row["end"]), row["val"])
+        found |= by_day
+    return found
+
+
+def total_debt(facts, days, revenue):
+    """Debt without leases, on each day.
+
+    With no long-term label, a company that pays almost no interest has no long-term
+    debt. If it does pay interest, that debt is under a label of its own, so the total
+    is unknown. Then the company gets no debt values at all.
+    """
+    everything, later, soon, long_term, short_term = (
+        balance(facts, labels)
+        for labels in (DEBT_ALL, DEBT_LATER, DEBT_SOON, DEBT_SOON_LONG_TERM, DEBT_SOON_SHORT_TERM)
+    )
+    interest = [measure(facts, [label])[1] for label in INTEREST]
+    debt = {}
+    for day in days:
+        due = soon.get(day)
+        if due is None:
+            parts = long_term.get(day, 0), short_term.get(day, 0)
+            # Almost the same amount under two labels is one debt.
+            same = abs(parts[0] - parts[1]) <= 0.02 * abs(parts[0])
+            due = max(parts) if same else sum(parts)
+        recent = [
+            [value for end, value in sorted(values.items()) if 0 <= (day - end).days <= 380]
+            for values in interest
+        ]
+        paid = max((abs(values[-1]) for values in recent if values), default=0)
+        if day in later:
+            debt[day] = later[day] if later[day] == due else later[day] + due
+        elif day in everything:
+            debt[day] = everything[day]
+        elif day in revenue and paid < 0.001 * revenue[day]:
+            debt[day] = due
+    return debt if days and max(days) in debt else {}
+
+
+def balances(facts, revenue):
+    """Return (debt, cash with short-term investments, equity), each as {day: value}."""
+    if any(facts.get(label) for label in BANK):
+        return {}, {}, {}
+    equity = balance(facts, EQUITY)
+    investments = balance(facts, INVESTMENTS)
+    cash = {day: value + investments.get(day, 0) for day, value in balance(facts, CASH).items()}
+    return total_debt(facts, equity, revenue), cash, equity
+
+
 def parse(ticker, replies):
     facts = join_companies(
         [reply["facts"].get("us-gaap", {}) for name, reply in replies.items()
@@ -283,17 +391,27 @@ def parse(ticker, replies):
     eps = measure_eps(facts, splits)
     shares = measure_shares(facts, splits)
     filed = filing_dates(facts)
+    operating_income, stock_pay = measure(facts, OPERATING_INCOME), measure(facts, STOCK_PAY)
+    debt, liquid, equity = balances(facts, revenue[1])
 
-    rows = []
+    def make(metric, span, end, value, unit):
+        known = min(filed.get(end, date.max), end + LATEST_FILING)
+        return Row(ticker, metric, span, end, known, round(value, 6), unit, "sec")
+
+    rows = [
+        make(metric, "day", day, value, "USD")
+        for metric, values in [("debt", debt), ("cash", liquid), ("equity", equity)]
+        for day, value in values.items()
+    ]
     for i, span in enumerate(["quarter", "12m"]):
         found = {
             ("revenue", "USD"): revenue[i],
+            ("operating_income", "USD"): operating_income[i],
             ("fcf", "USD"): free_cash_flow(cash[i], capex[i], software[i]),
+            ("stock_pay", "USD"): stock_pay[i],
             ("eps", "USD/share"): eps[i],
             ("shares", "shares"): shares[i],
         }
         for (metric, unit), values in found.items():
-            for end, value in values.items():
-                known = min(filed.get(end, date.max), end + LATEST_FILING)
-                rows.append(Row(ticker, metric, span, end, known, round(value, 6), unit, "sec"))
+            rows += [make(metric, span, end, value, unit) for end, value in values.items()]
     return rows

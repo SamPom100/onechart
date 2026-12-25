@@ -14,6 +14,8 @@ MAX_AGE = timedelta(days=1)
 SAME_PERIOD = timedelta(days=16)
 # A filing older than this is not current. A quarter plus the longest filing time is 215 days.
 STALE = timedelta(days=220)
+# One flat rate, because real tax bills jump from year to year. It is the US federal rate.
+TAX = 0.21
 
 log = logging.getLogger(__name__)
 
@@ -130,17 +132,54 @@ def price_multiple(metric, prices, per_share):
     return result
 
 
+def subtract(metric, left, right):
+    """One value less another of the same day and currency."""
+    others = {(row.period_end, row.unit): row for row, _ in right}
+    return [
+        (replace(row, metric=metric, value=row.value - others[row.period_end, row.unit].value), check)
+        for row, check in left
+        if (row.period_end, row.unit) in others
+    ]
+
+
+def return_on_capital(income, debt, cash, equity):
+    """12-month operating income after tax, divided by the capital in the business.
+
+    Capital is debt plus equity less cash, as the average of now and one year ago.
+    A loss, or a company with no capital of its own, has no value.
+    """
+    owed, liquid, owned = ({row.period_end: row.value for row, _ in rows} for rows in (debt, cash, equity))
+    capital = {day: owed[day] + owned[day] - liquid[day] for day in owed.keys() & liquid.keys() & owned.keys()}
+    result = []
+    for row, check in income:
+        year_ago = row.period_end - timedelta(days=365)
+        before = next((day for day in capital if abs(day - year_ago) <= SAME_PERIOD), None)
+        if row.value <= 0 or before is None or row.period_end not in capital:
+            continue
+        average = (capital[row.period_end] + capital[before]) / 2
+        if capital[row.period_end] > 0 and capital[before] > 0:
+            value = round(row.value * (1 - TAX) / average, 4)
+            result.append((replace(row, metric="roic", value=value, unit="ratio"), check))
+    return result
+
+
 def load(ticker, store=None):
     """Return everything the app needs for one ticker, as plain JSON data."""
     store = store or Store()
     ticker = ticker.strip().upper().replace(".", "-")
     errors = refresh(ticker, store)
     picked = pick(store.load_rows(ticker))
-    prices, eps, sales = (
+    prices, eps, sales, income, fcf, stock_pay, debt, cash, equity = (
         [entry for entry in picked if (entry[0].metric, entry[0].span) == wanted]
-        for wanted in [("price", "day"), ("eps", "12m"), ("revenue", "12m")]
+        for wanted in [
+            ("price", "day"), ("eps", "12m"), ("revenue", "12m"), ("operating_income", "12m"),
+            ("fcf", "12m"), ("stock_pay", "12m"), ("debt", "day"), ("cash", "day"), ("equity", "day"),
+        ]
     )
     shares = [entry for entry in picked if entry[0].metric == "shares"]
+    picked += subtract("fcf_after_stock_pay", fcf, stock_pay)
+    picked += subtract("net_debt", debt, cash)
+    picked += return_on_capital(income, debt, cash, equity)
     if prices:
         start = prices[0][0].period_end
         picked = [entry for entry in picked if entry[0].period_end >= start]

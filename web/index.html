@@ -13,6 +13,9 @@
   --muted: light-dark(#63686e, #949aa3);
   --grid: light-dark(#ececee, #23272e);
   --revenue: light-dark(#2f63d8, #7c9ff5);
+  --revenue-ink: color-mix(in oklab, var(--revenue) 45%, var(--ink));
+  --revenue-fill: color-mix(in oklab, var(--revenue) 24%, var(--page));
+  --profit-fill: color-mix(in oklab, var(--revenue) 88%, var(--page));
   --cash: light-dark(#0b9c86, #2dd4bf);
   --burn: light-dark(#d92f41, #ff4d57);
   --middle: light-dark(#8b9097, #f0f2f4);
@@ -59,11 +62,29 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
 #price-panel { flex-grow: 1.25; }
 .plot text { fill: var(--muted); font-size: 13px; }
 .plot .value { font-size: 17px; font-weight: 600; }
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px clamp(16px, 4vw, 48px); margin-top: clamp(8px, 1.8vh, 18px); }
+.facts h2 { margin: 0; font-size: 13px; font-weight: 400; color: var(--muted); }
+.facts strong { display: block; font-size: 22px; line-height: 1.25; letter-spacing: -.02em; }
+.facts svg { display: block; width: 100%; height: clamp(24px, 5vh, 44px); margin: 4px 0; overflow: visible; }
+.facts small { display: block; font-size: 13px; line-height: 1.35; color: var(--muted); }
 #message { margin: auto; text-align: center; color: var(--muted); font-size: 18px; }
 #message:empty, #note:empty, .panel h2:empty, .panel p:empty { display: none; }
 #note { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
-@media (max-width: 520px) { #detail { font-size: 14px; } .plot text { font-size: 12px; } .plot .value { font-size: 15px; } }
-@media (max-height: 640px) { .panel p { display: none; } .panel h2 { margin-bottom: 4px; font-size: 15px; } }
+@media (max-width: 520px) {
+  .top { flex-wrap: nowrap; align-items: flex-start; gap: 12px; }
+  header { flex: 1; }
+  h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 44px; }
+  #price { margin-top: 0; }
+  #detail { font-size: 14px; }
+  form { width: 120px; align-self: flex-start; }
+  #price-panel { flex-grow: 1; }
+  #money-text { display: none; }
+  .plot text { font-size: 12px; }
+  .plot .value { font-size: 15px; }
+  .facts small { font-size: 12px; }
+}
+@media (max-height: 740px) { .facts svg { display: none; } }
+@media (max-height: 640px) { .facts small { display: none; } .facts strong { font-size: 18px; } .panel p { display: none; } .panel h2 { margin-bottom: 4px; font-size: 15px; } }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -77,7 +98,7 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
     </header>
     <form id="search">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/></svg>
-      <input id="ticker" aria-label="Ticker" placeholder="Search ticker" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <input id="ticker" aria-label="Ticker" placeholder="Ticker" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false">
     </form>
   </div>
   <div id="message" role="status"></div>
@@ -89,9 +110,10 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
     </section>
     <section class="panel" id="money-panel">
       <h2 id="money-title"></h2>
-      <p id="money-text">Revenue and free cash flow, 12-month totals</p>
-      <svg class="plot" id="money" role="img" aria-label="Revenue and free cash flow for the last 5 years"></svg>
+      <p id="money-text"></p>
+      <svg class="plot" id="money" role="img" aria-label="Revenue, operating profit, and free cash flow for the last 5 years"></svg>
     </section>
+    <section class="facts" id="facts" aria-label="Debt and return on capital"></section>
     <p id="note"></p>
   </main>
 </div>
@@ -103,7 +125,9 @@ const $ = id => document.getElementById(id);
 const chart = $("chart"), money = $("money");
 
 let points = [];     // [{time, value, multiple, step}], one for each week, oldest first
-let revenue = [], cash = []; // [{time, value}], 12-month totals, oldest first
+let revenue = [], profit = [], cash = []; // [{time, value}], 12-month totals, oldest first
+let cashName = "";   // cash is after stock pay when the company reports stock pay
+let facts = [];      // [{name, value, color, note, rows, limit}], the numbers below the charts
 let multiple = null; // {name, low, high}: the multiple that colors the line, and its usual range
 let currency = "USD";
 let view = null;     // the scales and the marks that follow the pointer
@@ -164,8 +188,8 @@ function chooseMultiple(reply, prices) {
 }
 
 // The 12-month totals on the page, and the one before it so that the line starts at the left edge.
-function totals(reply, metric) {
-  const rows = rowsOf(reply, metric, "12m");
+function totals(reply, metric, span = "12m") {
+  const rows = rowsOf(reply, metric, span);
   const inside = rows.findIndex(row => row.time >= points[0].time);
   return inside < 0 ? [] : rows.slice(Math.max(0, inside - 1));
 }
@@ -182,7 +206,7 @@ function niceStep(range, count) {
 function frame(svg, lowest, highest, lines, text) {
   svg.replaceChildren();
   const width = svg.clientWidth, height = svg.clientHeight, small = width < 520;
-  const left = small ? 50 : 56, right = width - (small ? 98 : 126), top = 8, bottom = height - 26;
+  const left = small ? 50 : 56, right = width - (small ? 106 : 126), top = 8, bottom = height - 26;
   const first = points[0].time, last = points.at(-1).time;
   const x = time => left + (time - first) / ((last - first) || 1) * (right - left);
   const y = value => bottom - (value - lowest) / ((highest - lowest) || 1) * (bottom - top);
@@ -274,24 +298,27 @@ function curve(spots) {
 
 function drawMoney() {
   if (!revenue.length) return null;
-  const values = [...revenue, ...cash].map(row => row.value);
+  const values = [...revenue, ...profit, ...cash].map(row => row.value);
   const plot = frame(money, Math.min(0, ...values) * 1.08, Math.max(...values) * 1.05, 5, value => value ? big(value).replace(".0", "") : "$0");
   const zero = plot.y(0);
   const spots = rows => rows.map(row => [plot.x(row.time), plot.y(row.value)]);
-  const line = (d, color, clip) => add(money, "path", { d, fill: "none", stroke: color, "stroke-width": 3, "clip-path": `url(#${clip})` });
+  const line = (d, color, clip, width = 3) => add(money, "path", { d, fill: "none", stroke: color, "stroke-width": width, "clip-path": `url(#${clip})` });
 
   plot.clip("money-area", 0, plot.bottom + 4);
   plot.clip("made", 0, zero);
   plot.clip("burned", zero, plot.bottom + 4);
-  if (cash.length) {
-    const path = curve(spots(cash));
-    const area = `${path}L${plot.x(cash.at(-1).time)} ${zero}L${plot.x(cash[0].time)} ${zero}Z`;
-    for (const [clip, color] of [["made", "var(--cash)"], ["burned", "var(--burn)"]]) {
-      add(money, "path", { d: area, fill: color, "fill-opacity": 0.16, "clip-path": `url(#${clip})` });
-      line(path, color, clip);
-    }
+  for (const [rows, color] of [[revenue, "var(--revenue-fill)"], [profit, "var(--profit-fill)"]]) {
+    if (rows.length < 2) continue;
+    const area = `${curve(spots(rows))}L${plot.x(rows.at(-1).time)} ${zero}L${plot.x(rows[0].time)} ${zero}Z`;
+    add(money, "path", { d: area, fill: color, "clip-path": "url(#money-area)" });
   }
-  line(curve(spots(revenue)), "var(--revenue)", "money-area");
+  add(money, "line", { x1: plot.left, x2: plot.right, y1: zero, y2: zero, stroke: "var(--muted)" });
+  if (cash.length > 1) {
+    const path = curve(spots(cash));
+    line(path, "var(--page)", "money-area", 7);
+    line(path, "var(--cash)", "made");
+    line(path, "var(--burn)", "burned");
+  }
   return follow(plot);
 }
 
@@ -320,19 +347,88 @@ function read(index) {
   mark(view.price, point.time, moving, prices);
 
   if (!view.money) return;
-  const totals = [[revenue, "Revenue"], [cash, "Free cash flow"]].flatMap(([rows, name]) => {
+  const totals = [
+    [revenue, "Revenue", "var(--revenue-ink)"], [profit, "Operating profit", "var(--revenue)"], [cash, cashName, null],
+  ].flatMap(([rows, name, color]) => {
     const row = rows.findLast(row => row.time <= point.time);
     if (!row) return [];
     const at = view.money.y(row.value);
-    const color = name === "Revenue" ? "var(--revenue)" : row.value < 0 ? "var(--burn)" : "var(--cash)";
-    return [{ dot: row.time < points[0].time ? null : [view.money.x(row.time), at], at, color, value: big(row.value), name }];
+    return [{
+      dot: row.time < points[0].time ? null : [view.money.x(row.time), at], at, value: big(row.value), name,
+      color: color ?? (row.value < 0 ? "var(--burn)" : "var(--cash)"),
+    }];
   });
   mark(view.money, point.time, moving, totals);
 }
 
 // Loading
 
-function titles(company) {
+// Debt and return on capital. A company with neither figure gets no row.
+function chooseFacts(reply) {
+  const debt = totals(reply, "net_debt", "day"), returns = totals(reply, "roic");
+  const good = "var(--cash)", bad = "var(--burn)", plain = "var(--ink)", none = "var(--muted)";
+  if (!debt.length && !returns.length) return [];
+  const newest = rows => rows.length && revenue.length && rows.at(-1).time >= revenue.at(-1).time ? rows.at(-1).value : null;
+  const owed = newest(debt), earned = newest(profit), rate = newest(returns);
+
+  const first = { name: "Net debt", value: "Unknown", color: none, note: "Its filings do not give a full debt figure", rows: [], limit: 0 };
+  if (owed !== null && owed <= 0) {
+    // The line goes up when the cash grows.
+    const rows = debt.map(row => ({ ...row, value: -row.value }));
+    Object.assign(first, { name: "Net cash", value: big(-owed), color: good, note: "More cash than debt, without leases", rows });
+  } else if (owed !== null) {
+    const years = earned > 0 ? owed / earned : null;
+    Object.assign(first, {
+      value: big(owed), rows: debt,
+      color: earned === null ? plain : years === null || years > 3 ? bad : plain,
+      note: earned === null ? "Debt less cash, without leases" : years === null ? "It has no operating profit to repay it"
+        : years < 1 ? "Less than 1 year of operating profit" : `${years.toFixed(1)} years of operating profit`,
+    });
+  }
+
+  const second = { name: "Return on capital", value: "Unknown", color: none, note: "Its filings do not give enough figures", rows: [], limit: 0.1 };
+  if (rate !== null) {
+    const high = rate > 1; // With this little capital, the exact number means nothing.
+    Object.assign(second, {
+      value: high ? "Over 100%" : `${Math.round(rate * 100)}%`, color: rate < 0.1 ? bad : good, rows: returns,
+      note: high ? "It needs little capital to make its profit" : `${Math.round(rate * 100)}¢ a year on each $1 in the business`,
+    });
+  } else if (earned !== null && earned <= 0) {
+    Object.assign(second, { value: "None", color: bad, note: "It makes an operating loss" });
+  }
+  return [first, second];
+}
+
+function drawFacts() {
+  $("facts").hidden = !facts.length;
+  $("facts").replaceChildren(...facts.map(({ name, value, color, note }) => {
+    const cell = document.createElement("div");
+    cell.append(
+      Object.assign(document.createElement("h2"), { textContent: name }),
+      Object.assign(document.createElement("strong"), { textContent: value, style: `color: ${color}` }),
+      Object.assign(document.createElement("small"), { textContent: note }),
+    );
+    return cell;
+  }));
+  // The last 5 years of each number. The dotted line is the level that matters.
+  facts.forEach(({ rows, limit, color }, i) => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    $("facts").children[i].querySelector("strong").after(svg);
+    const width = svg.clientWidth, height = svg.clientHeight;
+    if (rows.length < 2 || !height) return;
+    const values = [limit, ...rows.map(row => row.value)], high = Math.max(...values), low = Math.min(...values);
+    const first = points[0].time, last = points.at(-1).time;
+    const x = time => Math.max(0, (time - first) / ((last - first) || 1)) * (width - 5);
+    const y = value => 4 + (high - value) / ((high - low) || 1) * (height - 8);
+    const inside = rows.filter(row => row.time >= first);
+    if (inside.length < 2) return;
+    add(svg, "line", { x1: 0, x2: width, y1: y(limit), y2: y(limit), stroke: "var(--muted)", "stroke-dasharray": "3 4", "stroke-opacity": 0.7 });
+    add(svg, "path", { d: curve(inside.map(row => [x(row.time), y(row.value)])), fill: "none", stroke: color, "stroke-width": 2.5 });
+    add(svg, "circle", { cx: x(rows.at(-1).time), cy: y(rows.at(-1).value), r: 4, fill: color });
+  });
+}
+
+function titles(company, usualCash) {
   const name = company.replace(/[,.]? (Inc|Incorporated|Corporation|Corp|Company|Holdings|Platforms|plc|Ltd|Limited)\b.*$/i, "");
   const now = points.at(-1).multiple;
   $("price-title").textContent = !multiple ? ""
@@ -358,9 +454,16 @@ function titles(company) {
     const growth = Math.round((latest.value / before.value - 1) * 100);
     parts.push(growth ? `Revenue ${growth < 0 ? "fell" : "grew"} ${Math.abs(growth)}% in a year.` : "Revenue did not change in a year.");
   }
-  const kept = latest && cash.at(-1)?.time === latest.time ? cash.at(-1).value : null;
-  if (kept !== null) parts.push(kept < 0 ? "It burns cash." : `It keeps ${Math.round(kept / latest.value * 100)}¢ of each $1 as cash.`);
+  const newest = rows => latest && rows.at(-1)?.time === latest.time ? rows.at(-1).value : null;
+  const earned = newest(profit), kept = newest(cash), free = newest(usualCash);
+  if (earned !== null) {
+    const cents = Math.round(Math.abs(earned) / latest.value * 100);
+    parts.push(earned < 0 ? `It loses ${cents}¢ on each $1.` : `It keeps ${cents}¢ of each $1 as operating profit.`);
+  }
+  if (kept !== null && kept < 0) parts.push(free > 0 ? "After stock pay, it burns cash." : "It burns cash.");
   $("money-title").textContent = parts.join(" ") || "Revenue";
+  $("money-text").textContent = "12-month totals." + (cash === usualCash || kept === null || free === null ? ""
+    : ` Cash kept is free cash flow after ${big(free - kept)} of stock pay to staff. Before stock pay, it is ${big(free)}.`);
 }
 
 function show(reply, prices) {
@@ -374,13 +477,17 @@ function show(reply, prices) {
     return { ...point, multiple: value, step: rank === null ? null : Math.min(STEPS - 1, Math.floor(rank * STEPS)) };
   });
   revenue = totals(reply, "revenue");
-  cash = totals(reply, "fcf");
+  profit = totals(reply, "operating_income");
+  const usualCash = totals(reply, "fcf"), afterPay = totals(reply, "fcf_after_stock_pay");
+  cash = afterPay.length ? afterPay : usualCash;
+  cashName = afterPay.length ? "Cash kept" : "Free cash flow";
+  facts = chooseFacts(reply);
 
   document.title = `${reply.ticker} · onechart`;
   $("name").replaceChildren(reply.name || reply.ticker);
   if (reply.name) $("name").append(Object.assign(document.createElement("span"), { textContent: ` ${reply.ticker}` }));
 
-  titles(reply.name || reply.ticker);
+  titles(reply.name || reply.ticker, usualCash);
 
   const notes = [];
   if (!revenue.length) notes.push("The SEC has no revenue figures for this ticker.");
@@ -396,6 +503,7 @@ function show(reply, prices) {
 function draw() {
   if ($("main").hidden) return;
   $("money-panel").hidden = !revenue.length;
+  drawFacts();
   view = { price: drawPrice(), money: drawMoney() };
   read(selected);
 }

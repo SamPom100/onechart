@@ -145,6 +145,51 @@ def test_sec_joins_only_the_same_company():
 # Yahoo
 
 
+def on(day, val, filed_on):
+    return {"end": day, "val": val, "filed": filed_on, "form": "10-Q"}
+
+
+def test_sec_adds_debt_labels_once():
+    day, filed_on = "2024-03-31", "2024-05-01"
+
+    def debt(**labels):
+        facts = label("StockholdersEquity", [on(day, 50, filed_on)]) | label("Revenues", YEAR_TO_DATE)
+        for name, value in labels.items():
+            facts |= label(name, [on(day, value, filed_on)])
+        row = parse(facts).get(("debt", "day", day))
+        return row and row.value
+
+    assert debt(LongTermDebtNoncurrent=100, LongTermDebtCurrent=10, ShortTermBorrowings=5) == 115
+    assert debt(LongTermDebtNoncurrent=100, DebtCurrent=15, LongTermDebtCurrent=10) == 115
+    assert debt(LongTermDebtNoncurrent=100, LongTermDebtCurrent=10, ShortTermBorrowings=10) == 110
+    assert debt(LongTermDebt=20, ConvertibleDebtCurrent=20) == 20
+    assert debt() == 0
+
+
+def test_sec_gives_no_debt_when_the_label_is_missing():
+    equity = label("StockholdersEquity", [on("2024-03-31", 50, "2024-05-01")])
+    facts = equity | label("Revenues", YEAR_TO_DATE) | label("InterestExpense", YEAR_TO_DATE)
+    assert ("debt", "day", "2024-03-31") not in parse(facts)
+    bank = equity | label("Revenues", YEAR_TO_DATE) | label("Deposits", [on("2024-03-31", 9, "2024-05-01")])
+    assert not [key for key in parse(bank) if key[1] == "day"]
+
+
+def test_return_on_capital_uses_average_capital_and_skips_a_loss():
+    def day(metric, end, value):
+        return make(metric, end, value, span="day", unit="USD"), "single"
+
+    debt = [day("debt", "2023-03-31", 50), day("debt", "2024-03-31", 100)]
+    cash = [day("cash", "2023-03-31", 10), day("cash", "2024-03-31", 20)]
+    equity = [day("equity", "2023-03-31", 60), day("equity", "2024-03-31", 220)]
+    income = [(make("operating_income", value=40, unit="USD"), "single")]
+    [(row, _)] = service.return_on_capital(income, debt, cash, equity)
+    assert (row.metric, row.value) == ("roic", round(40 * 0.79 / 200, 4))
+    loss = [(make("operating_income", value=-40, unit="USD"), "single")]
+    assert service.return_on_capital(loss, debt, cash, equity) == []
+    [(row, _), _] = service.subtract("net_debt", debt[::-1], cash)
+    assert (row.metric, row.value) == ("net_debt", 80)
+
+
 def test_yahoo_parse():
     days = ["2024-01-02T00:00:00-05:00", "2024-01-03T00:00:00-05:00"]
     table = {"columns": ["Open", "Close"], "index": days, "data": [[5.0, 5.5], [6.0, None]]}
