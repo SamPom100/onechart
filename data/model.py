@@ -7,7 +7,7 @@ from datetime import date
 METRICS = {
     "price", "revenue", "operating_income", "interest", "net_income", "fcf", "stock_pay",
     "eps", "shares", "debt", "cash", "equity",
-    "dividends", "fee", "top_10", "index_earnings",
+    "dividends", "fee", "top_10",
     "pe", "operating_pe", "ps", "pb", "pd", "fcf_after_stock_pay", "net_debt", "roic", "roe",
 }
 SPANS = {"day", "quarter", "12m"}

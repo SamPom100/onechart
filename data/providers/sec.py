@@ -6,11 +6,9 @@ them into quarter and 12-month values.
 """
 
 import itertools
-import json
 import os
 import re
 from datetime import date, timedelta
-from pathlib import Path
 
 from data.calls import USER_AGENT as DEFAULT_USER_AGENT
 from data.model import Row
@@ -18,6 +16,7 @@ from data.providers import yahoo
 
 USER_AGENT = os.environ.get("SEC_USER_AGENT", DEFAULT_USER_AGENT)
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{:010d}.json"
+COMPANY_URL = "https://data.sec.gov/submissions/CIK{:010d}.json"
 TICKERS_URL = (
     "https://raw.githubusercontent.com/jadchaar/sec-cik-mapper/main/"
     "mappings/stocks/ticker_to_cik.json"
@@ -32,6 +31,8 @@ REVENUE = [
     "RevenueFromContractWithCustomerIncludingAssessedTax",
     "SalesRevenueGoodsNet",
 ]
+# Some banks give only the two parts of their revenue.
+BANK_REVENUE = ["InterestIncomeExpenseNet"], ["NoninterestIncome"]
 OPERATING_CASH = [
     "NetCashProvidedByUsedInOperatingActivities",
     "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
@@ -41,7 +42,8 @@ CAPEX = [
     "PaymentsToAcquireProductiveAssets",
     "PaymentsToAcquireOtherPropertyPlantAndEquipment",
 ]
-SOFTWARE = ["PaymentsToDevelopSoftware"]
+# Some companies put their software under intangible assets.
+SOFTWARE = ["PaymentsToDevelopSoftware", "PaymentsToAcquireIntangibleAssets"]
 EPS = ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]
 SHARES = [
     "WeightedAverageNumberOfDilutedSharesOutstanding",
@@ -51,7 +53,7 @@ SHARES = [
 ]
 OPERATING_INCOME = ["OperatingIncomeLoss"]
 STOCK_PAY = ["ShareBasedCompensation"]
-NET_INCOME = ["NetIncomeLoss"]
+NET_INCOME = ["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss"]
 
 # Balance sheet. The first label that has a value on a day wins.
 DEBT_LATER = [
@@ -96,18 +98,13 @@ EQUITY = [
     "StockholdersEquity",
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
 ]
-# A bank or broker has one of these. Customer money moves through its debt, cash, and cash flow.
-BANK = [
-    "Deposits", "RevenuesNetOfInterestExpense", "IncreaseDecreaseInSecuritiesLoanedTransactions",
-]
+# SEC industry codes of banks, lenders, brokers, and insurers.
+FINANCE = range(6000, 6500)
 
 FORMS = ("10-", "20-F", "40-F")
 
 # The SEC gives the smallest companies 90 days to file a 10-K.
 LATEST_FILING = timedelta(days=90)
-
-# Values that the SEC API lacks because a company uses its own label.
-FIXES = json.loads((Path(__file__).parent / "sec_fixes.json").read_text())
 
 
 # Download
@@ -127,7 +124,10 @@ def fetch(ticker, calls):
     filings = yahoo.fetch_filings(ticker, calls)
     known = calls.get_shared("tickers", TICKERS_URL, "sec").get(ticker)
     # A company that reorganized has two numbers. The newest one goes first.
-    for cik in dict.fromkeys(filter(None, [newest_cik(filings), known and int(known)])):
+    numbers = list(dict.fromkeys(filter(None, [newest_cik(filings), known and int(known)])))
+    if numbers:
+        calls.get("company", COMPANY_URL.format(numbers[0]), headers={"User-Agent": USER_AGENT}, missing_ok=True)
+    for cik in numbers:
         calls.get(f"facts {cik}", FACTS_URL.format(cik), headers={"User-Agent": USER_AGENT},
                   missing_ok=True)
 
@@ -331,52 +331,39 @@ def balance(facts, labels):
     return found
 
 
-def total_debt(facts, days, revenue):
-    """Debt without leases, on each day.
+def total_debt(facts):
+    """Debt without leases, as {day: value}.
 
-    With no long-term label, a company that pays almost no interest has no long-term
-    debt. If it does pay interest, that debt is under a label of its own, so the total
-    is unknown. Then the company gets no debt values at all.
+    A day without a long-term label has no value. The company can have no debt, or it can
+    use a label of its own, and the filing does not say which.
     """
     everything, later, soon, long_term, short_term = (
         balance(facts, labels)
         for labels in (DEBT_ALL, DEBT_LATER, DEBT_SOON, DEBT_SOON_LONG_TERM, DEBT_SOON_SHORT_TERM)
     )
-    interest = [measure(facts, [label])[1] for label in INTEREST]
-    debt = {}
-    for day in days:
+    debt = dict(everything)
+    for day, amount in later.items():
         due = soon.get(day)
         if due is None:
             parts = long_term.get(day, 0), short_term.get(day, 0)
             # Almost the same amount under two labels is one debt.
             same = abs(parts[0] - parts[1]) <= 0.02 * abs(parts[0])
             due = max(parts) if same else sum(parts)
-        recent = [
-            [value for end, value in sorted(values.items()) if 0 <= (day - end).days <= 380]
-            for values in interest
-        ]
-        paid = max((abs(values[-1]) for values in recent if values), default=0)
-        if day in later:
-            debt[day] = later[day] if later[day] == due else later[day] + due
-        elif day in everything:
-            debt[day] = everything[day]
-        elif day in revenue and paid < 0.001 * revenue[day]:
-            debt[day] = due
-    return debt if days and max(days) in debt else {}
+        debt[day] = amount if amount == due else amount + due
+    return debt
 
 
-def is_bank(facts):
-    return any(facts.get(label) for label in BANK)
-
-
-def balances(facts, revenue):
-    """Return (debt, cash with short-term investments, equity), each as {day: value}."""
-    equity = balance(facts, EQUITY)
-    if is_bank(facts):
-        return {}, {}, equity
+def balances(facts):
+    """Return debt, cash with short-term investments, and equity, each as {day: value}."""
     investments = balance(facts, INVESTMENTS)
     cash = {day: value + investments.get(day, 0) for day, value in balance(facts, CASH).items()}
-    return total_debt(facts, equity, revenue), cash, equity
+    return {"debt": total_debt(facts), "cash": cash, "equity": balance(facts, EQUITY)}
+
+
+def is_finance(company):
+    """True for a bank, lender, broker, or insurer, from the SEC company record."""
+    code = (company or {}).get("sic") or ""
+    return code.isdigit() and int(code) in FINANCE
 
 
 def parse(ticker, replies):
@@ -385,21 +372,21 @@ def parse(ticker, replies):
          if name.startswith("facts ") and reply]
     )
     splits = yahoo.parse_splits(replies["splits"])
-    fixes = FIXES.get(ticker, {})
     cash = measure(facts, OPERATING_CASH)
     capex = measure_capex(facts)
-    software = measure(facts, fixes.get("software_labels", SOFTWARE))
-    for end, value in fixes.get("capex_12m", {}).items():
-        capex[1].setdefault(date.fromisoformat(end), value)
+    software = measure(facts, SOFTWARE)
 
-    revenue = measure(facts, REVENUE)
+    lending, fees = (measure(facts, labels) for labels in BANK_REVENUE)
+    revenue = [
+        {end: lending[i][end] + fees[i][end] for end in lending[i].keys() & fees[i].keys()} | found
+        for i, found in enumerate(measure(facts, REVENUE))
+    ]
     eps = measure_eps(facts, splits)
     shares = measure_shares(facts, splits)
     filed = filing_dates(facts)
     operating_income, stock_pay, net_income, interest = (
         measure(facts, labels) for labels in (OPERATING_INCOME, STOCK_PAY, NET_INCOME, INTEREST)
     )
-    debt, liquid, equity = balances(facts, revenue[1])
 
     def make(metric, span, end, value, unit):
         known = min(filed.get(end, date.max), end + LATEST_FILING)
@@ -407,7 +394,7 @@ def parse(ticker, replies):
 
     rows = [
         make(metric, "day", day, value, "USD")
-        for metric, values in [("debt", debt), ("cash", liquid), ("equity", equity)]
+        for metric, values in balances(facts).items()
         for day, value in values.items()
     ]
     for i, span in enumerate(["quarter", "12m"]):
@@ -416,7 +403,7 @@ def parse(ticker, replies):
             ("operating_income", "USD"): operating_income[i],
             ("interest", "USD"): interest[i],
             ("net_income", "USD"): net_income[i],
-            ("fcf", "USD"): {} if is_bank(facts) else free_cash_flow(cash[i], capex[i], software[i]),
+            ("fcf", "USD"): free_cash_flow(cash[i], capex[i], software[i]),
             ("stock_pay", "USD"): stock_pay[i],
             ("eps", "USD/share"): eps[i],
             ("shares", "shares"): shares[i],

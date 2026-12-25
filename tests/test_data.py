@@ -6,7 +6,7 @@ import pytest
 from data import calls, service
 from data.calls import Calls
 from data.model import Row
-from data.providers import sec, sp500, yahoo
+from data.providers import sec, shiller, yahoo, yahoo_reports
 from data.store import Store
 
 
@@ -163,15 +163,84 @@ def test_sec_adds_debt_labels_once():
     assert debt(LongTermDebtNoncurrent=100, DebtCurrent=15, LongTermDebtCurrent=10) == 115
     assert debt(LongTermDebtNoncurrent=100, LongTermDebtCurrent=10, ShortTermBorrowings=10) == 110
     assert debt(LongTermDebt=20, ConvertibleDebtCurrent=20) == 20
-    assert debt() == 0
+    assert debt(ShortTermBorrowings=5) is None
+    assert debt() is None
 
 
-def test_sec_gives_no_debt_when_the_label_is_missing():
-    equity = label("StockholdersEquity", [on("2024-03-31", 50, "2024-05-01")])
-    facts = equity | label("Revenues", YEAR_TO_DATE) | label("InterestExpense", YEAR_TO_DATE)
-    assert ("debt", "day", "2024-03-31") not in parse(facts)
-    bank = equity | label("Revenues", YEAR_TO_DATE) | label("Deposits", [on("2024-03-31", 9, "2024-05-01")])
-    assert [key[0] for key in parse(bank) if key[1] == "day"] == ["equity"]
+def test_sec_industry_code_marks_a_finance_company():
+    codes = {"6021": True, "6211": True, "6331": True, "7372": False, "6798": False, "": False}
+    assert {code: sec.is_finance({"sic": code}) for code in codes} == codes
+    assert not sec.is_finance(None)
+
+
+def test_a_finance_company_with_a_current_operating_income_is_a_normal_company():
+    old = make("operating_income", "2015-12-31", 1, "sec", unit="USD")
+    new = make("operating_income", "2024-03-31", 1, "sec", unit="USD")
+    revenue = make("revenue", "2024-03-31", 1, "sec", unit="USD")
+    assert service.is_finance({"sic": "6211"}, [revenue, old])
+    assert not service.is_finance({"sic": "6211"}, [revenue, new])
+    assert not service.is_finance({"sic": "7372"}, [revenue])
+    assert not service.is_finance({"sic": "6211"}, [])
+
+
+def test_sec_adds_the_two_parts_of_bank_revenue():
+    parts = label("InterestIncomeExpenseNet", YEAR_TO_DATE) | label("NoninterestIncome", YEAR_TO_DATE)
+    assert parse(parts)["revenue", "12m", "2023-12-31"].value == 200
+    assert parse(parts | label("Revenues", YEAR_TO_DATE))["revenue", "12m", "2023-12-31"].value == 100
+
+
+def reports(currency="USD"):
+    quarters = {"2023-06-30": 1, "2023-09-30": 2, "2023-12-31": 3, "2024-03-31": 4}
+    empty = {f"{table} {span}": {} for table in yahoo_reports.TABLES for span in ("yearly", "quarterly")}
+    return empty | {
+        "about": {"info": {"financialCurrency": currency, "currency": "USD"}, "day": "2024-05-10"},
+        "income quarterly": {end: {"TotalRevenue": value, "DilutedEPS": None} for end, value in quarters.items()},
+        "balance quarterly": {"2024-03-31": {"TotalAssets": 9, "LongTermDebt": 5, "StockholdersEquity": 4}},
+    }
+
+
+def test_yahoo_reports_add_four_quarters_and_read_the_balance():
+    rows = {(r.metric, r.span, r.period_end.isoformat()): r for r in yahoo_reports.parse("TEST", reports())}
+    assert rows["revenue", "12m", "2024-03-31"].value == 10
+    assert rows["revenue", "12m", "2024-03-31"].known_on == date(2024, 5, 10)
+    assert (rows["debt", "day", "2024-03-31"].value, rows["equity", "day", "2024-03-31"].value) == (5, 4)
+    assert not [key for key in rows if key[0] in ("eps", "cash")]
+
+
+def test_yahoo_reports_skip_a_foreign_currency_and_a_fund():
+    assert yahoo_reports.parse("TEST", reports("TWD")) == []
+    assert yahoo_reports.parse("TEST", {}) == []
+
+
+def test_second_source_fills_a_gap_and_checks_the_rest():
+    order = {"debt": ["a", "b"]}
+    rows = [make("debt", "2024-03-29", 100, "a", "day", unit="USD"),
+            make("debt", "2024-03-31", 150, "b", "day", unit="USD"),
+            make("debt", "2024-06-30", 160, "b", "day", unit="USD")]
+    assert [(row.value, check) for row, check in service.pick(rows, order)] == [(100, "disagree"), (160, "single")]
+
+
+def test_sources_with_other_period_ends_line_up():
+    rows = [make("debt", "2024-03-29", 100, "sec", "day", unit="USD"),
+            make("cash", "2024-03-31", 30, "yahoo_reports", "day", unit="USD"),
+            make("cash", "2024-06-30", 40, "yahoo_reports", "day", unit="USD")]
+    assert [row.period_end.isoformat() for row in service.align(rows)] == ["2024-03-29", "2024-03-29", "2024-06-30"]
+
+
+def test_a_fund_follows_the_index_only_one_for_one():
+    def prices(moves):
+        level, rows = 100.0, []
+        for i, move in enumerate(moves):
+            level *= 1 + move
+            rows.append((make("price", (date(2023, 1, 1) + timedelta(days=i)).isoformat(), level, span="day", unit="USD"), "single"))
+        return rows
+
+    market = [0.01 * ((i * 7) % 5 - 2) for i in range(400)]
+    other = [0.01 * ((i * 3) % 7 - 3) for i in range(400)]
+    assert service.follows(prices([move + 0.0001 for move in market]), prices(market))
+    assert not service.follows(prices([2 * move for move in market]), prices(market))
+    assert not service.follows(prices(other), prices(market))
+    assert not service.follows(prices(market[:100]), prices(market[:100]))
 
 
 def test_return_on_capital_uses_average_capital_and_skips_a_loss():
@@ -273,15 +342,12 @@ def test_fund_dividends_skip_a_year_with_a_missing_payment():
     assert days == ["2024-03-20", "2024-06-20", "2024-09-20", "2024-12-20", "2025-03-20", "2025-06-20"]
 
 
-def test_fund_earnings_scale_the_index_to_one_share():
-    replies = {"earnings": [{"Date": "2024-03-01", "SP500": "5000", "Earnings": "200"},
-                            {"Date": "2024-04-01", "SP500": "5000", "Earnings": "210"}]}
-    index = [(row, "single") for row in sp500.parse("VOO", replies)]
-    prices = [(make("price", f"2024-03-{day}", value, span="day", unit="USD"), "single")
-              for day, value in [("10", 400), ("20", 600)]]
-    [(row, _)] = service.fund_earnings(prices, index)
-    assert (row.value, row.unit, row.period_end) == (20, "USD/share", date(2024, 3, 31))
-    assert sp500.parse("GOOGL", {}) == []
+def test_shiller_keeps_only_quarter_ends():
+    table = "Date,SP500,Earnings\n2024-03-01,5000,200\n2024-04-01,5000,210\n2024-06-01,5000,\n"
+    [row] = shiller.parse(shiller.INDEX, {"table": table})
+    assert (row.metric, row.value, row.period_end) == ("eps", 200, date(2024, 3, 31))
+    assert shiller.parse("TEST", {}) == []
+
 
 
 # Cache

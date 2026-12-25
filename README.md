@@ -12,9 +12,14 @@ Two numbers with their 5-year trends are below the charts:
 
 Some tickers show other figures:
 
-- **Banks and brokers:** net profit, return on equity, and price to book. Customer money moves through their cash and debt, so those figures mean little.
-- **VOO, SPY, VTI, and similar funds:** the P/E of the S&P 500, dividends for one share, dividend yield, largest holdings, and cost. VTI holds the whole US market, so the S&P 500 stands in for it.
-- **Other funds:** the same, but with no usual range, because there is no free P/E history. Dividends are not used as a price test: they gave a different answer from the P/E for VOO.
+- **Finance companies:** net profit, return on equity, and price to book. Customer money moves through their cash and debt, so those figures mean little.
+- **Funds that follow the S&P 500:** the P/E of the index, dividends for one share, dividend yield, largest holdings, and cost.
+- **Other funds:** the same, but with no usual range, because there is no free P/E history. Dividends are not used as a price test: they gave a different answer from the P/E for the S&P 500.
+
+No ticker has a rule of its own. The data decides:
+
+- A finance company has an SEC industry code from 6000 to 6499 and files no current operating income.
+- A fund follows the S&P 500 when its daily moves have a correlation of at least 0.99 with the index and a slope from 0.95 to 1.05.
 
 The band compares a stock only with its own past. It does not show what the stock is worth.
 
@@ -50,15 +55,15 @@ One row looks like this (`data/model.py`):
 
 - Each value is what the company first reported, not a later restatement.
 - Per-share values use today's share count, so splits do not show as jumps.
-- Free cash flow is operating cash less equipment and capitalized software.
+- The SEC filings come first. Yahoo's reports fill a value that a company does not label in a standard way, and they check the rest. Yahoo has only 5 quarters and 4 years, and it uses restated values.
+- Free cash flow is operating cash less equipment and capitalized software. A company with no software label uses its purchases of intangible assets.
 - `pe` is the price divided by the 12-month diluted EPS that was public on that day.
 - `operating_pe` uses operating income less interest and a flat 21% tax. It leaves out gains on investments, which doubled the 2026 profit of Alphabet. The page shows this one as the P/E.
 - `ps`, `pb`, and `pd` are the price divided by 12-month sales, equity, and 12-month dividends per share.
 - `shares` is the average diluted count that the company filed. For a multiple, net income divided by EPS fills a missing count.
 - `dividends` has no value for a year with a missing payment.
 - `debt`, `cash`, and `equity` have the span `day`. `cash` includes short-term investments. `debt` leaves out leases.
-- Banks and brokers have no `debt`, `cash`, or `fcf`. A company that pays interest but has no usable debt label has no `debt`.
-- `debt` is 0 when a company has no debt label and its interest is below 0.1% of revenue.
+- Finance companies have no `debt`, `cash`, or `fcf`.
 - A missing value has no row.
 
 ### Add a provider
@@ -78,10 +83,6 @@ One row looks like this (`data/model.py`):
 | `refreshes` | When each provider last finished for a ticker. |
 
 Data refreshes after one day. If a provider fails, the last good replies and rows stay. API keys and tokens are removed from the saved URL.
-
-### Fixes
-
-`data/providers/sec_fixes.json` holds the few values that the SEC API lacks. Nvidia and Amazon used their own label for equipment spending in some periods. Those totals come from Alpha Vantage and from later filings.
 
 ## Settings
 

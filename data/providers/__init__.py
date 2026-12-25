@@ -11,26 +11,26 @@ The cache saves each full reply between the two steps. parse makes no calls.
 To add one, write the module, add it to PROVIDERS, and put its name in ORDER.
 """
 
-from data.providers import sec, sp500, yahoo
+from data.providers import sec, shiller, yahoo, yahoo_reports
 
-PROVIDERS = {"yahoo": yahoo, "sec": sec, "sp500": sp500}
+PROVIDERS = {"yahoo": yahoo, "sec": sec, "yahoo_reports": yahoo_reports, "shiller": shiller}
 
 # The first provider that has a value wins. The others check it.
+REPORTS = ["sec", "yahoo_reports"]
 ORDER = {
     "price": ["yahoo"],
-    "revenue": ["sec"],
-    "operating_income": ["sec"],
-    "interest": ["sec"],
-    "net_income": ["sec"],
-    "fcf": ["sec"],
-    "stock_pay": ["sec"],
-    "eps": ["sec"],
+    "revenue": REPORTS,
+    "operating_income": REPORTS,
+    "interest": REPORTS,
+    "net_income": REPORTS,
+    "fcf": REPORTS,
+    "stock_pay": REPORTS,
+    "eps": [*REPORTS, "shiller"],
     "shares": ["sec"],
-    "debt": ["sec"],
-    "cash": ["sec"],
-    "equity": ["sec"],
+    "debt": REPORTS,
+    "cash": REPORTS,
+    "equity": REPORTS,
     "dividends": ["yahoo"],
     "fee": ["yahoo"],
     "top_10": ["yahoo"],
-    "index_earnings": ["sp500"],
 }

@@ -191,7 +191,7 @@ function chooseMultiple(reply, prices) {
   const steady = earnings.covered >= 0.95 && at(earnings.sorted, 0.9) < 6 * at(earnings.sorted, 0.1);
   if (steady || earnings.covered > sales.covered) {
     const now = earnings.values.at(-1), other = filed.values.at(-1);
-    earnings.note = fund ? "It uses the earnings of the S&P 500."
+    earnings.note = fund ? "It uses the earnings of the S&P 500, which this fund follows."
       : !hasOperating || !now || !other || Math.abs(now / other - 1) < 0.15 ? ""
       : `With gains and losses outside the business, it is ${ratio(other)}.`;
     return earnings;
@@ -429,7 +429,8 @@ function chooseFacts(reply) {
   const debt = totals(reply, "net_debt", "day"), returns = totals(reply, "roic");
   const good = "var(--cash)", bad = "var(--burn)", plain = "var(--ink)", none = "var(--muted)";
   if (!debt.length && !returns.length) return bankFacts(reply);
-  const newest = rows => rows.length && income.length && rows.at(-1).time >= income.at(-1).time ? rows.at(-1).value : null;
+  // The balance of the newest quarter can arrive later than its revenue.
+  const newest = rows => rows.length && income.length && rows.at(-1).time > income.at(-1).time - 100 * DAY ? rows.at(-1).value : null;
   const owed = newest(debt), earned = profitName === "Operating profit" ? newest(profit) : null, rate = newest(returns);
 
   const first = { name: "Net debt", value: "Unknown", color: none, note: "Its filings do not give a full debt figure", rows: [], limit: 0 };
@@ -489,6 +490,15 @@ function drawFacts() {
   });
 }
 
+// The newest figures on the page that the second source does not confirm.
+function disputed(reply) {
+  const names = { revenue: "revenue", operating_income: "operating profit", fcf: "free cash flow", net_debt: "net debt" };
+  return Object.keys(names).filter(metric => {
+    const newest = reply.rows.filter(row => row.metric === metric && row.span !== "quarter").at(-1);
+    return newest?.check === "disagree";
+  }).map(metric => names[metric]);
+}
+
 function titles(company, ticker, usualCash) {
   const name = fund ? ticker
     : company.replace(/[,.]? (Inc|Incorporated|Corporation|Corp|Company|Holdings|Platforms|plc|Ltd|Limited)\b.*$/i, "").replace(/\.com$/, "");
@@ -531,7 +541,7 @@ function titles(company, ticker, usualCash) {
 }
 
 function show(reply, prices) {
-  fund = reply.fund;
+  fund = reply.kind === "fund";
   currency = reply.rows.find(row => row.metric === "price").unit;
   points = weekly(prices);
   multiple = chooseMultiple(reply, points);
@@ -547,8 +557,9 @@ function show(reply, prices) {
   profit = operating.length ? operating : totals(reply, "net_income");
   profitName = operating.length ? "Operating profit" : "Net profit";
   const usualCash = totals(reply, "fcf"), afterPay = totals(reply, "fcf_after_stock_pay");
-  cash = afterPay.length ? afterPay : usualCash;
-  cashName = afterPay.length ? "Cash kept" : "Free cash flow";
+  const current = afterPay.length && afterPay.at(-1).time === usualCash.at(-1).time;
+  cash = current ? afterPay : usualCash;
+  cashName = current ? "Cash kept" : "Free cash flow";
   facts = chooseFacts(reply);
 
   document.title = `${reply.ticker} · onechart`;
@@ -561,11 +572,14 @@ function show(reply, prices) {
   if (fund && !income.length) notes.push("Yahoo has no dividends for this fund.");
   else if (fund && points.at(-1).time - income.at(-1).time > 200 * DAY) notes.push(`Yahoo lacks a newer dividend payment, so the dividends stop at ${day(income.at(-1).time)}.`);
   else if (!income.length) notes.push("The SEC has no revenue figures for this ticker.");
-  else if (!fund && !cash.length) notes.push("There is no free cash flow figure. That is normal for a bank or broker, because customer money moves through it.");
+  else if (reply.kind === "finance") notes.push("Free cash flow and debt mean little for a finance company, because customer money moves through them.");
+  else if (!fund && !cash.length) notes.push("There is no free cash flow figure for this company.");
   if (!fund && income.length && !multiple) notes.push("There is no usable P/E for this company, so there is no usual range.");
+  const doubt = disputed(reply);
+  if (doubt.length) notes.push(`Yahoo gives a different figure for ${doubt.join(" and ")}.`);
   for (const source in reply.errors) {
     const saved = reply.refreshed_at[source];
-    notes.push(`${{ sec: "The SEC", yahoo: "Yahoo" }[source] ?? "The S&P 500 source"} did not answer.${saved ? ` Its data is from ${day(Date.parse(saved))}.` : ""}`);
+    notes.push(`${{ sec: "The SEC", yahoo: "Yahoo", yahoo_reports: "Yahoo" }[source] ?? "A source"} did not answer.${saved ? ` Its data is from ${day(Date.parse(saved))}.` : ""}`);
   }
   $("note").textContent = notes.join(" ");
 }

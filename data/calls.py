@@ -79,12 +79,12 @@ class Calls:
         self.replies.append(Reply(name, call, 200, body))
         return self.replies[-1].json()
 
-    def get_shared(self, name, url, provider, max_age=timedelta(days=30), text=False):
+    def get_shared(self, name, url, provider, max_age=timedelta(days=30)):
         """Like `get`, for a file that covers all tickers. It is downloaded once."""
         for reply in self.store.load_replies(SHARED, provider):
             if reply.name == name and datetime.now(timezone.utc) - reply.fetched_at < max_age:
                 return reply.json()
         calls = Calls(SHARED, self.store)
-        data = calls.get(name, url, text=text)
+        data = calls.get(name, url)
         self.store.save_replies(SHARED, provider, calls.replies)
         return data

@@ -1,12 +1,13 @@
 """Refresh the cache, pick the best source for each value, and calculate price multiples."""
 
 import logging
+import statistics
 from bisect import bisect_right
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from data.calls import Calls
-from data.providers import ORDER, PROVIDERS, yahoo
+from data.providers import ORDER, PROVIDERS, sec, shiller, yahoo
 from data.store import Store
 
 MAX_AGE = timedelta(days=1)
@@ -53,15 +54,32 @@ def parse(ticker, name, store):
 
 def reparse(store):
     """Build all rows again from the saved replies. Use it after a parser change."""
+    store.keep_only(PROVIDERS)
     for ticker, name in store.saved():
-        if name in PROVIDERS:
-            store.replace_rows(ticker, name, parse(ticker, name, store))
+        store.replace_rows(ticker, name, parse(ticker, name, store))
 
 
 def agree(a, b):
     """True within 2 percent, or 3 cents for per-share values."""
     room = 0.03 if a.unit.endswith("/share") else 0
     return abs(a.value - b.value) <= max(0.02 * abs(a.value), room)
+
+
+def align(rows, exact="sec", other="yahoo_reports"):
+    """Move the period ends of one source to those of the other, so that values can be combined.
+
+    Yahoo uses the last day of the month, and a company can end its quarter some days before.
+    """
+    ends = sorted({row.period_end for row in rows if row.source == exact})
+    result = []
+    for row in rows:
+        if row.source == other and ends:
+            i = bisect_right(ends, row.period_end)
+            near = min(ends[max(0, i - 1):i + 1], key=lambda end: abs(end - row.period_end))
+            if abs(near - row.period_end) <= SAME_PERIOD:
+                row = replace(row, period_end=near, known_on=max(near, row.known_on))
+        result.append(row)
+    return result
 
 
 def pick(rows, order=ORDER):
@@ -77,13 +95,14 @@ def pick(rows, order=ORDER):
     result = []
     for (metric, _), by_source in groups.items():
         chosen = []
+        alone = len(by_source) == 1
         for source in order[metric]:
             unmatched = []
             for row in by_source.get(source, []):
-                near = [
+                near = [] if alone else [
                     entry for entry in chosen
                     if abs(entry[0].period_end - row.period_end) <= SAME_PERIOD
-                ] if row.span != "day" else []
+                ]
                 if near:
                     entry = min(near, key=lambda e: abs(e[0].period_end - row.period_end))
                     entry[1].append(agree(entry[0], row))
@@ -137,19 +156,30 @@ def core_income(income, interest):
     return result
 
 
-def fund_earnings(prices, index_earnings):
-    """The earnings behind one fund share, from the earnings for each dollar of its index."""
-    months = {}
-    for row, _ in prices:
-        months.setdefault((row.period_end.year, row.period_end.month), []).append(row)
-    result = []
-    for row, check in index_earnings:
-        days = months.get((row.period_end.year, row.period_end.month))
-        if days:
-            # The index level in the table is a monthly average, so the price is one too.
-            value = row.value * sum(day.value for day in days) / len(days)
-            result.append((replace(row, metric="eps", value=value, unit=f"{days[0].unit}/share"), check))
-    return result
+def follows(prices, index_prices):
+    """True when the daily moves of a fund are the moves of the index, one for one."""
+    index = {row.period_end: row.value for row, _ in index_prices}
+    pairs = [(row.value, index[row.period_end]) for row, _ in prices if row.period_end in index]
+    moves = [(a[0] / b[0] - 1, a[1] / b[1] - 1) for b, a in zip(pairs, pairs[1:])]
+    if len(moves) < 250:
+        return False
+    fund, market = zip(*moves)
+    slope = statistics.linear_regression(market, fund).slope
+    return statistics.correlation(fund, market) >= 0.99 and 0.95 <= slope <= 1.05
+
+
+def index_multiple(ticker, prices, store):
+    """The P/E of the S&P 500 on each day, for a fund that follows it."""
+    refresh(shiller.INDEX, store)
+    index = pick(store.load_rows(shiller.INDEX))
+    index_prices, eps = ([entry for entry in index if entry[0].metric == metric] for metric in ("price", "eps"))
+    if not follows(prices, index_prices):
+        return []
+    days = {row.period_end for row, _ in prices}
+    return [
+        (replace(row, ticker=ticker), check)
+        for row, check in price_multiple("pe", index_prices, eps) if row.period_end in days
+    ]
 
 
 def return_on_equity(net_income, equity):
@@ -192,14 +222,19 @@ def price_multiple(metric, prices, per_share):
     return result
 
 
+def worse(*checks):
+    return next(check for check in ("disagree", "single", "agree") if check in checks)
+
+
 def subtract(metric, left, right):
     """One value less another of the same day and currency."""
-    others = {(row.period_end, row.unit): row for row, _ in right}
-    return [
-        (replace(row, metric=metric, value=row.value - others[row.period_end, row.unit].value), check)
-        for row, check in left
-        if (row.period_end, row.unit) in others
-    ]
+    others = {(row.period_end, row.unit): (row, check) for row, check in right}
+    result = []
+    for row, check in left:
+        if (row.period_end, row.unit) in others:
+            other, other_check = others[row.period_end, row.unit]
+            result.append((replace(row, metric=metric, value=row.value - other.value), worse(check, other_check)))
+    return result
 
 
 def return_on_capital(income, debt, cash, equity):
@@ -223,19 +258,35 @@ def return_on_capital(income, debt, cash, equity):
     return result
 
 
+def is_finance(company, rows):
+    """True for a finance company by its SEC industry code, unless it now reports operating income.
+
+    Customer money moves through the cash, debt, and cash flow of a finance company. One
+    that reports an operating income runs like any other business.
+    """
+    filed = [row for row in rows if row.source == "sec"]
+    operating = [row.period_end for row in filed if row.metric == "operating_income"]
+    if not filed or not sec.is_finance(company):
+        return False
+    return not operating or max(row.period_end for row in filed) - max(operating) > timedelta(days=400)
+
+
 def load(ticker, store=None):
     """Return everything the app needs for one ticker, as plain JSON data."""
     store = store or Store()
     ticker = ticker.strip().upper().replace(".", "-")
     errors = refresh(ticker, store)
-    picked = pick(store.load_rows(ticker))
-    prices, eps, sales, income, interest, net, fcf, stock_pay, debt, cash, equity, dividends, index = (
+    rows = store.load_rows(ticker)
+    finance = is_finance(store.load_reply(ticker, "sec", "company"), rows)
+    if finance:
+        rows = [row for row in rows if row.metric not in ("operating_income", "debt", "cash", "fcf")]
+    picked = pick(align(rows))
+    prices, eps, sales, income, interest, net, fcf, stock_pay, debt, cash, equity, dividends = (
         [entry for entry in picked if (entry[0].metric, entry[0].span) == wanted]
         for wanted in [
             ("price", "day"), ("eps", "12m"), ("revenue", "12m"), ("operating_income", "12m"),
             ("interest", "12m"), ("net_income", "12m"), ("fcf", "12m"), ("stock_pay", "12m"),
             ("debt", "day"), ("cash", "day"), ("equity", "day"), ("dividends", "12m"),
-            ("index_earnings", "12m"),
         ]
     )
     counts = share_counts([entry for entry in picked if entry[0].metric == "shares"], net, eps)
@@ -247,7 +298,9 @@ def load(ticker, store=None):
     if prices:
         start = prices[0][0].period_end
         picked = [entry for entry in picked if entry[0].period_end >= start]
-    picked += price_multiple("pe", prices, eps or fund_earnings(prices, index))
+    picked += price_multiple("pe", prices, eps)
+    if yahoo.is_fund(replies):
+        picked += index_multiple(ticker, prices, store)
     picked += price_multiple("operating_pe", prices, divide_by_shares(core_income(income, interest), counts))
     picked += price_multiple("ps", prices, divide_by_shares(sales, counts))
     picked += price_multiple("pb", prices, divide_by_shares(equity, counts))
@@ -255,7 +308,7 @@ def load(ticker, store=None):
     return {
         "ticker": ticker,
         "name": yahoo.company_name(replies),
-        "fund": yahoo.is_fund(replies),
+        "kind": "fund" if yahoo.is_fund(replies) else "finance" if finance else "company",
         "refreshed_at": {name: when.isoformat() for name, when in store.refreshed_at(ticker).items()},
         "errors": errors,
         "rows": [row.to_json() | {"check": check} for row, check in picked],

@@ -59,12 +59,28 @@ class Store:
             for name, url, status, body, when in found
         ]
 
+    def load_reply(self, ticker, provider, name):
+        """Return the decoded body of one reply, or None. It does not read the others."""
+        with closing(self.connect()) as db:
+            found = db.execute(
+                "SELECT url, status, body FROM replies WHERE ticker = ? AND provider = ? AND name = ?",
+                (ticker, provider, name),
+            ).fetchone()
+        return Reply(name, found[0], found[1], zlib.decompress(found[2])).json() if found else None
+
     def saved(self):
         """Return each (ticker, provider) that has replies."""
         with closing(self.connect()) as db:
             return db.execute(
                 "SELECT DISTINCT ticker, provider FROM replies WHERE ticker <> ?", (SHARED,)
             ).fetchall()
+
+    def keep_only(self, providers):
+        """Delete everything from a provider that is no longer in use."""
+        marks = ", ".join("?" * len(providers))
+        with closing(self.connect()) as db, db:
+            for table, column in [("replies", "provider"), ("refreshes", "provider"), ("rows", "source")]:
+                db.execute(f"DELETE FROM {table} WHERE {column} NOT IN ({marks})", list(providers))
 
     def refreshed_at(self, ticker):
         """Return {provider: time that its rows were last brought up to date}."""
