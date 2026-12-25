@@ -215,7 +215,7 @@ const at = (sorted, share) => sorted[Math.floor(share * (sorted.length - 1))];
 
 function spread(values) {
   const sorted = values.sort((a, b) => a - b);
-  return { sorted, low: at(sorted, 0.25), middle: at(sorted, 0.5), high: at(sorted, 0.75) };
+  return { sorted, low: at(sorted, 0.25), middle: (at(sorted, 0.5) + sorted[Math.ceil(0.5 * (sorted.length - 1))]) / 2, high: at(sorted, 0.75) };
 }
 
 // −1 for cheap, 0 for usual, 1 for expensive. A label starts 5% outside the range and ends at its
