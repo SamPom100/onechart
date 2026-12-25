@@ -149,7 +149,7 @@ let income = [], profit = [], cash = []; // [{time, value}], 12-month totals, ol
 let incomeName = "", profitName = "";
 let cashName = "";   // cash is after stock pay when the company reports stock pay
 let shares = "";     // how the number of shares changed, as text
-let facts = [];      // [{name, color, rows, format, limit, next}] or [{name, value, color, note}], the numbers below the charts
+let facts = [];      // [{name, color, rows, format, limit, next, band}] or [{name, value, color, note}], the numbers below the charts
 let multiple = null; // {name, metric, values, start, sorted, low, middle, high}: the multiple that colors the line, and the band that holds half of its weeks
 let currency = "USD";
 let view = null;     // the scales and the marks that follow the pointer
@@ -323,7 +323,13 @@ function mark(plot, time, moving, items) {
   }
 }
 
-const colorOf = point => point.step === null ? "var(--ink)" : `var(--step-${point.step})`;
+const colorOf = point => point.multiple === null ? "var(--ink)" : shade(point.multiple);
+
+// Pale for a low multiple of this company, strong for a high one.
+function shade(value) {
+  const rank = multiple.sorted.filter(other => other < value).length / multiple.sorted.length;
+  return `var(--step-${Math.min(STEPS - 1, Math.floor(rank * STEPS))})`;
+}
 
 // What the stock costs at the low and high end of its usual multiple.
 const usual = point => [multiple.low, multiple.high].map(value => point.value / point.multiple * value);
@@ -458,7 +464,7 @@ const billions = value => big(Math.abs(value) >= 1e9 && Math.abs(value) < 999.5e
 
 // What each number means, for the pointer.
 const HINTS = {
-  "Revenue growth": "The newest quarter against the same quarter one year ago. The open dot is what analysts expect for the next 12 months.",
+  "Revenue growth": "The newest quarter against the same quarter one year ago. The gray band is where it was for half of the last 5 years. The open dot is what analysts expect for the next 12 months.",
   "Kept from each $1": "The profit on each $1 of revenue, in the last 12 months. The dotted line is the middle of the last 5 years.",
   "Debt minus cash": "Borrowed money less cash, without leases.",
   "Cash minus debt": "Cash less borrowed money, without leases.",
@@ -471,8 +477,10 @@ function trendFacts(reply, newest) {
   const color = value => Math.round(value * 100) < 0 ? "var(--burn)" : "var(--revenue)";
   const found = [];
   if (newest(growth) !== null) {
+    const recent = growth.filter(row => row.time >= points[0].time).map(row => row.value);
     found.push({
       name: "Revenue growth", color: color(newest(growth)), rows: growth, limit: 0, format: percent,
+      band: recent.length >= 12 ? spread(recent) : null,
       next: rowsOf(reply, "expected_growth", "day").at(-1)?.value,
     });
   }
@@ -495,43 +503,17 @@ function shareText(reply) {
   return `${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} shares${start}`;
 }
 
-// The P/E in each week, with the band that holds half of them.
+// The P/E in each week, with the band that holds half of the last 5 years.
 function multipleFacts(reply) {
-  if (!multiple) {
-    const rows = ["operating_pe", "pe"].map(metric => weekly(rowsOf(reply, metric, "day"), HISTORY))
-      .find(rows => rows.length > 20 && rows.at(-1).time === points.at(-1).time);
-    return rows && !newCompany(reply) ? [{ name: "P/E", color: "var(--ink)", rows, format: ratio }] : [];
+  const read = metric => weekly(rowsOf(reply, metric, "day"), HISTORY);
+  if (multiple) {
+    return [{
+      name: multiple.name, color: colorOf(points.at(-1)), rows: read(multiple.metric), format: ratio, band: multiple, shade, cap: multiple.high * 2.2,
+      choose: (point, value, below) => showMath(below ? points.at(-1) : value > multiple.low * 0.97 && value < multiple.high * 1.03 ? point : null),
+    }];
   }
-  return [{ name: multiple.name, color: colorOf(points.at(-1)), rows: points.filter(point => point.multiple !== null).map(point => ({ time: point.time, value: point.multiple })), format: ratio, draw: drawMultiple }];
-}
-
-function drawMultiple(svg) {
-  const width = svg.clientWidth, height = svg.clientHeight - 30, { low, high } = multiple;
-  const known = points.filter(point => point.multiple !== null), values = known.map(point => point.multiple);
-  const top = Math.min(Math.max(high, ...values), high * 2.2), bottom = Math.min(low, ...values);
-  const first = points[0].time, last = points.at(-1).time;
-  const x = time => 4 + (time - first) / ((last - first) || 1) * (width - 8);
-  const y = value => 4 + (top - Math.min(top, value)) / ((top - bottom) || 1) * (height - 8);
-  add(svg, "rect", { x: 0, width, y: y(high), height: y(low) - y(high), fill: "var(--ink)", "fill-opacity": 0.13 });
-  for (const edge of [low, high]) add(svg, "line", { x1: 0, x2: width, y1: y(edge), y2: y(edge), stroke: "var(--muted)", "stroke-opacity": 0.6 });
-  for (let i = 1; i < known.length;) {
-    const color = colorOf(known[i]);
-    let path = `M${x(known[i - 1].time)} ${y(known[i - 1].multiple)}`;
-    for (; i < known.length && colorOf(known[i]) === color; i++) path += `L${x(known[i].time)} ${y(known[i].multiple)}`;
-    add(svg, "path", { d: path, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round" });
-  }
-  const now = known.at(-1);
-  add(svg, "circle", { cx: x(now.time), cy: y(now.multiple), r: 4, fill: colorOf(now) });
-  add(svg, "text", { x: 0, y: height + 13, class: "then" }, `${ratio(high)}–${ratio(low)}`);
-  add(svg, "text", { x: 0, y: height + 27 }, fund ? "half the time since 1990" : "half the time");
-  svg.onpointermove = svg.onpointerdown = event => {
-    const time = first + (event.offsetX - 4) / (width - 8) * (last - first);
-    const point = known.reduce((best, other) => Math.abs(other.time - time) < Math.abs(best.time - time) ? other : best);
-    read(points.indexOf(point));
-    showMath(event.offsetY > y(high) - 6 && event.offsetY < y(low) + 6 ? point : event.offsetY > height ? points.at(-1) : null);
-  };
-  svg.onpointerleave = () => { read(null); showMath(null); };
-  return pointer(svg, x, y, height, "var(--high)");
+  const rows = ["operating_pe", "pe"].map(read).find(rows => rows.length > 20 && rows.at(-1).time === points.at(-1).time);
+  return rows && !newCompany(reply) ? [{ name: "P/E", color: "var(--ink)", rows, format: ratio }] : [];
 }
 
 function fundFacts(reply) {
@@ -589,21 +571,22 @@ function drawFacts() {
   facts.forEach((fact, i) => {
     fact.point = null;
     const svg = $("facts").children[i].querySelector("svg");
-    if (svg?.clientHeight && fact.rows.length > 1) fact.point = (fact.draw ?? drawFact)(svg, fact);
+    if (svg?.clientHeight && fact.rows.length > 1) fact.point = drawFact(svg, fact);
   });
 }
 
 // One small line. The dotted level is the one that matters, and the values below are for past years.
 // Return a function that moves the line and the ring.
-function drawFact(svg, { rows, color, format, short = format, limit = null, next = null, usual = null }) {
+function drawFact(svg, { rows, color, format, short = format, limit = null, next = null, usual = null, band = null, shade = null, cap = Infinity, choose = null }) {
   const width = svg.clientWidth, height = svg.clientHeight - 30; // two lines of text
   const end = rows.at(-1).time, last = end + 365 * DAY;          // room for the next year
   const ago = years => rows.find(row => Math.abs(end - years * 365.25 * DAY - row.time) <= 16 * DAY);
   const shown = rows.filter(row => row.time >= end - (HISTORY * 365.25 + 16) * DAY);
-  const levels = [limit, next, usual, ...shown.map(row => row.value)].filter(value => value !== null);
-  const high = Math.max(...levels), low = Math.min(...levels), start = end - HISTORY * 365.25 * DAY;
+  if (band && Math.min(...shown.map(row => row.value)) >= 0) limit = null; // the band is enough
+  const levels = [limit, next, usual, band?.low, band?.high, ...shown.map(row => row.value)].filter(value => value != null);
+  const high = Math.min(cap, Math.max(...levels)), low = Math.min(...levels), start = end - HISTORY * 365.25 * DAY;
   const x = time => 4 + Math.max(0, (time - start) / (last - start)) * (width - 8);
-  const y = value => 5 + (high - value) / ((high - low) || 1) * (height - 10);
+  const y = value => 5 + (high - Math.min(high, value)) / ((high - low) || 1) * (height - 10);
 
   let free = Infinity; // the labels go from right to left, and a label with no room is left out
   const label = (at, value, when) => {
@@ -620,7 +603,22 @@ function drawFact(svg, { rows, color, format, short = format, limit = null, next
   };
 
   if (limit !== null) add(svg, "line", { x1: 0, x2: width, y1: y(limit), y2: y(limit), stroke: "var(--muted)", "stroke-dasharray": "3 4", "stroke-opacity": 0.7 });
-  add(svg, "path", { d: curve(shown.map(row => [x(row.time), y(row.value)])), fill: "none", stroke: color, "stroke-width": 2.5 });
+  if (band) {
+    const from = x(Math.max(points[0].time, shown[0].time)), to = x(end);
+    add(svg, "rect", { x: from, width: to - from, y: y(band.high), height: Math.max(1, y(band.low) - y(band.high)), fill: "var(--ink)", "fill-opacity": 0.13 });
+    for (const edge of [band.low, band.high]) add(svg, "line", { x1: from, x2: to, y1: y(edge), y2: y(edge), stroke: "var(--muted)", "stroke-opacity": 0.6 });
+  }
+  if (!shade) add(svg, "path", { d: curve(shown.map(row => [x(row.time), y(row.value)])), fill: "none", stroke: color, "stroke-width": 2.5 });
+  else for (let i = 1; i < shown.length;) {
+    const tone = shade(shown[i].value);
+    let path = `M${x(shown[i - 1].time)} ${y(shown[i - 1].value)}`;
+    for (; i < shown.length && shade(shown[i].value) === tone; i++) {
+      // There is no line over a long gap, or above the top of the chart.
+      const open = shown[i].time - shown[i - 1].time > 60 * DAY || Math.max(shown[i].value, shown[i - 1].value) > high;
+      path += `${open ? "M" : "L"}${x(shown[i].time)} ${y(shown[i].value)}`;
+    }
+    add(svg, "path", { d: path, fill: "none", stroke: tone, "stroke-width": 2, "stroke-linejoin": "round" });
+  }
   if (usual !== null) {
     add(svg, "line", { x1: x(points[0].time), x2: width, y1: y(usual), y2: y(usual), stroke: "var(--muted)", "stroke-dasharray": "3 4" });
     label(width, short(usual), "usual");
@@ -631,16 +629,30 @@ function drawFact(svg, { rows, color, format, short = format, limit = null, next
     label(width, short(next), "next");
   }
   add(svg, "circle", { cx: x(end), cy: y(rows.at(-1).value), r: 4, fill: color });
-  for (const row of new Set([ago(3), ago(6), ago(9), shown[0]])) {
+  if (band) {
+    add(svg, "text", { x: 0, y: height + 13, class: "then" }, `${short(band.high)}–${short(band.low)}`);
+    add(svg, "text", { x: 0, y: height + 27 }, fund ? "half since 1990" : "half the time");
+  }
+  for (const row of band ? [] : new Set([ago(3), ago(6), ago(9), shown[0]])) {
     if (row && row.time < end - 300 * DAY && label(x(row.time), short(row.value), `’${date(row.time, { year: "2-digit" })}`)) {
       add(svg, "circle", { cx: x(row.time), cy: y(row.value), r: 3, fill: color });
     }
   }
   svg.onpointermove = svg.onpointerdown = event => {
     const time = start + (event.offsetX - 4) / (width - 8) * (last - start);
-    read(time < points[0].time ? null : nearestWeek(time)); // the large charts have fewer years
+    if (time >= points[0].time) {
+      const week = nearestWeek(time);
+      read(week);
+      choose?.(points[week], low + (height - 5 - event.offsetY) / (height - 10) * (high - low), event.offsetY > height);
+    } else {
+      // The large charts have fewer years, so only the small ones move.
+      read(null);
+      showMath(null);
+      readFacts(time);
+      $("detail").textContent = date(time, { month: "short", year: "numeric" });
+    }
   };
-  svg.onpointerleave = () => read(null);
+  svg.onpointerleave = () => { read(null); showMath(null); };
   return pointer(svg, x, y, height, color);
 }
 
@@ -778,11 +790,7 @@ function show(reply, prices) {
   points = weekly(prices);
   income = totals(reply, fund ? "dividends" : "revenue");
   multiple = newCompany(reply) ? null : chooseMultiple(reply, points);
-  points = points.map((point, i) => {
-    const value = multiple?.values[i] ?? null;
-    const rank = multiple && value !== null ? multiple.sorted.filter(other => other < value).length / multiple.sorted.length : null;
-    return { ...point, multiple: value, step: rank === null ? null : Math.min(STEPS - 1, Math.floor(rank * STEPS)) };
-  });
+  points = points.map((point, i) => ({ ...point, multiple: multiple?.values[i] ?? null }));
   incomeName = fund ? "Dividends" : "Revenue";
   const operating = totals(reply, "operating_income");
   profit = operating.length ? operating : totals(reply, "net_income");
