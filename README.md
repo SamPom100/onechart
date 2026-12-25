@@ -3,8 +3,20 @@
 Type a stock ticker and see on one page how the company is doing, and if its price is high compared with its own past.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-  <img alt="The onechart page for Apple: price with its usual range, revenue and profit, and four numbers" src="docs/screenshot-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/aapl-dark.png">
+  <img alt="The page for Apple, more expensive than its own past" src="docs/aapl-light.png">
+</picture>
+
+Microsoft on the same day was cheaper than its own past, and Meta was in line with it:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/msft-dark.png">
+  <img alt="The page for Microsoft, cheaper than its own past" src="docs/msft-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/meta-dark.png">
+  <img alt="The page for Meta, in line with its own past" src="docs/meta-light.png">
 </picture>
 
 ## Run it
