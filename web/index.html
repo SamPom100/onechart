@@ -229,14 +229,17 @@ const usual = point => [multiple.low, multiple.high].map(value => point.value / 
 function drawPrice() {
   const known = points.filter(point => point.multiple !== null);
   const peak = Math.max(...points.map(point => point.value));
-  const highest = Math.min(peak * 1.45, Math.max(peak, ...known.map(point => usual(point)[1]))) * 1.03;
+  const highest = Math.max(peak, ...known.map(point => usual(point)[1])) * 1.03;
   const plot = frame(chart, 0, highest, 5, (value, step) => dollars(value, step < 1 ? 2 : 0));
   const { x, y } = plot;
   const spot = (time, value) => `${x(time).toFixed(1)} ${y(value).toFixed(1)}`;
 
   plot.clip("price-area", plot.top, plot.bottom);
-  if (known.length > 1) {
-    const edge = end => known.map(point => spot(point.time, usual(point)[end]));
+  for (let i = 0; i < points.length; i++) {
+    const part = [];
+    while (i < points.length && points[i].multiple !== null) part.push(points[i++]);
+    if (part.length < 2) continue;
+    const edge = end => part.map(point => spot(point.time, usual(point)[end]));
     add(chart, "path", {
       d: `M${edge(0).join("L")}L${edge(1).reverse().join("L")}Z`,
       fill: "var(--ink)", "fill-opacity": 0.11, "clip-path": "url(#price-area)",
