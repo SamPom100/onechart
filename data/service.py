@@ -1,19 +1,19 @@
-"""Refresh the cache, pick the best source for each value, and calculate P/E."""
+"""Refresh the cache, pick the best source for each value, and calculate price multiples."""
 
 import logging
 from bisect import bisect_right
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from data.calls import Calls
-from data.model import Row
 from data.providers import ORDER, PROVIDERS, yahoo
 from data.store import Store
 
 MAX_AGE = timedelta(days=1)
 # Sources date the same quarter up to two weeks apart.
 SAME_PERIOD = timedelta(days=16)
-# EPS older than this is not current. A quarter plus the longest filing time is 215 days.
-STALE_EPS = timedelta(days=220)
+# A filing older than this is not current. A quarter plus the longest filing time is 215 days.
+STALE = timedelta(days=220)
 
 log = logging.getLogger(__name__)
 
@@ -93,13 +93,24 @@ def pick(rows, order=ORDER):
     return result
 
 
-def price_to_earnings(prices, eps):
-    """Daily price divided by the newest 12-month EPS that was public on that day.
+def sales_per_share(sales, shares):
+    """12-month sales divided by the newest share count of the same period."""
+    # A quarter average is newer than a year average, so it wins.
+    counts = {row.period_end: row for row, _ in sorted(shares, key=lambda e: e[0].span == "quarter")}
+    return [
+        (replace(row, value=row.value / counts[row.period_end].value, unit=f"{row.unit}/share"), check)
+        for row, check in sales
+        if row.period_end in counts
+    ]
 
-    Both arguments and the result are [(row, check)]. The check comes from the EPS.
+
+def price_multiple(metric, prices, per_share):
+    """Daily price divided by the newest 12-month value per share that was public on that day.
+
+    Both lists and the result are [(row, check)]. The check comes from the value per share.
     """
     starts, public = [], []
-    for row, check in sorted(eps, key=lambda entry: (entry[0].known_on, entry[0].period_end)):
+    for row, check in sorted(per_share, key=lambda entry: (entry[0].known_on, entry[0].period_end)):
         if not public or row.period_end > public[-1][0].period_end:
             starts.append(row.known_on)
             public.append((row, check))
@@ -109,13 +120,12 @@ def price_to_earnings(prices, eps):
         i = bisect_right(starts, price.period_end) - 1
         if i < 0:
             continue
-        earnings, check = public[i]
-        same_currency = earnings.unit == f"{price.unit}/share"
-        fresh = price.period_end - earnings.period_end <= STALE_EPS
-        if same_currency and fresh and earnings.value > 0:
-            row = Row(price.ticker, "pe", "day", price.period_end, price.known_on,
-                      round(price.value / earnings.value, 4), "ratio",
-                      f"{price.source}+{earnings.source}")
+        base, check = public[i]
+        same_currency = base.unit == f"{price.unit}/share"
+        fresh = price.period_end - base.period_end <= STALE
+        if same_currency and fresh and base.value > 0:
+            row = replace(price, metric=metric, value=round(price.value / base.value, 4),
+                          unit="ratio", source=f"{price.source}+{base.source}")
             result.append((row, check))
     return result
 
@@ -126,12 +136,16 @@ def load(ticker, store=None):
     ticker = ticker.strip().upper().replace(".", "-")
     errors = refresh(ticker, store)
     picked = pick(store.load_rows(ticker))
-    prices = [entry for entry in picked if entry[0].metric == "price"]
-    eps = [entry for entry in picked if (entry[0].metric, entry[0].span) == ("eps", "12m")]
+    prices, eps, sales = (
+        [entry for entry in picked if (entry[0].metric, entry[0].span) == wanted]
+        for wanted in [("price", "day"), ("eps", "12m"), ("revenue", "12m")]
+    )
+    shares = [entry for entry in picked if entry[0].metric == "shares"]
     if prices:
         start = prices[0][0].period_end
         picked = [entry for entry in picked if entry[0].period_end >= start]
-    picked += price_to_earnings(prices, eps)
+    picked += price_multiple("pe", prices, eps)
+    picked += price_multiple("ps", prices, sales_per_share(sales, shares))
     return {
         "ticker": ticker,
         "name": yahoo.company_name(saved_replies(ticker, "yahoo", store)),

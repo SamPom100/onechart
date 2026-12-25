@@ -7,14 +7,21 @@
 <style>
 :root {
   color-scheme: light dark;
-  --page: light-dark(#ffffff, #101113);
-  --fill: light-dark(#f3f3f4, #1d1f22);
+  --page: light-dark(#ffffff, #0f1115);
+  --fill: light-dark(#f3f3f4, #1c1f25);
   --ink: light-dark(#0c0d0e, #f5f6f7);
-  --muted: light-dark(#6a6e73, #92979e);
-  --grid: light-dark(#efeff0, #202226);
-  --up: light-dark(#00804a, #2fd287);
-  --down: light-dark(#cf2c40, #ff6673);
-  --trend: var(--up);
+  --muted: light-dark(#63686e, #949aa3);
+  --grid: light-dark(#ececee, #23272e);
+  --sales: light-dark(#b9cbf3, #2f4270);
+  --cash: light-dark(#0b9c86, #2dd4bf);
+  --burn: light-dark(#d92f41, #ff4d57);
+  --middle: light-dark(#8b9097, #f0f2f4);
+  --focus: light-dark(#2f63d8, #7c9ff5);
+  --step-0: var(--cash);
+  --step-1: color-mix(in oklab, var(--cash) 45%, var(--middle));
+  --step-2: var(--middle);
+  --step-3: color-mix(in oklab, var(--burn) 45%, var(--middle));
+  --step-4: var(--burn);
 }
 * { box-sizing: border-box; min-width: 0; }
 body {
@@ -22,61 +29,74 @@ body {
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
-.page {
-  display: flex; flex-direction: column; min-height: 100dvh;
-  max-width: 1160px; margin: 0 auto; padding: clamp(16px, 3vw, 36px) clamp(18px, 4vw, 40px);
-}
-form { position: relative; align-self: flex-end; width: min(240px, 100%); }
+.page { max-width: 1080px; margin: 0 auto; padding: clamp(14px, 2.5vw, 28px) clamp(16px, 4vw, 36px) 32px; }
+.top { display: flex; flex-wrap: wrap-reverse; align-items: flex-end; justify-content: space-between; gap: 14px 24px; }
+h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+h1 span, #detail { color: var(--muted); font-weight: 400; }
+#price { min-height: 1em; margin: 6px 0 8px; font-size: clamp(42px, 6vw, 60px); font-weight: 600; line-height: 1; letter-spacing: -.035em; }
+#detail { min-height: 1.4em; }
+form { position: relative; align-self: flex-end; width: 220px; margin-left: auto; }
 form svg { position: absolute; left: 15px; top: 14px; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
-input {
-  width: 100%; height: 44px; padding: 0 18px 0 40px; border: 0; border-radius: 22px;
-  background: var(--fill); color: inherit; font: inherit;
-}
+input { width: 100%; height: 44px; padding: 0 18px 0 40px; border: 0; border-radius: 22px; background: var(--fill); color: inherit; font: inherit; }
 input:not(:placeholder-shown) { text-transform: uppercase; }
 input::placeholder { color: var(--muted); opacity: 1; }
 :focus { outline: none; }
-input:focus { box-shadow: 0 0 0 2px var(--trend); }
-#chart:focus-visible { outline: 2px solid var(--trend); outline-offset: 8px; border-radius: 4px; }
+input:focus-visible, #chart:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 
-header { margin-top: clamp(20px, 5vh, 56px); min-height: 150px; }
-h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
-h1 span { margin-left: 4px; color: var(--muted); font-weight: 400; }
-#price { margin: 6px 0 8px; font-size: clamp(46px, 7vw, 72px); font-weight: 600; line-height: 1; letter-spacing: -.035em; }
-#change { font-size: 17px; font-weight: 600; color: var(--trend); }
-#change span { margin-left: 6px; color: var(--muted); font-weight: 400; }
-
-main { position: relative; height: clamp(260px, 52vh, 540px); margin-top: clamp(16px, 3vh, 32px); transition: opacity .15s; }
+.key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-height: 20px; margin: 26px 0 8px; font-size: 13px; color: var(--muted); }
+.key span { display: inline-flex; flex: none; align-items: center; gap: 7px; }
+.key i { width: 12px; height: 10px; border-radius: 2px; }
+.key .steps { gap: 0; }
+.key .steps i { width: 20px; border-radius: 0; }
+main { transition: opacity .15s; }
 main.loading { opacity: .35; }
-#chart { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: crosshair; }
-#chart text { fill: var(--muted); font-size: 13px; }
-#message { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--muted); font-size: 18px; pointer-events: none; }
-#note { margin: 16px 0 0; color: var(--muted); font-size: 13px; }
+svg.plot { display: block; width: 100%; touch-action: pan-y; }
+#chart { height: clamp(230px, 40vh, 380px); cursor: crosshair; }
+#money { height: 250px; }
+.plot text { fill: var(--muted); font-size: 13px; }
+.plot .value { fill: var(--ink); font-weight: 600; }
+.plot .halo { paint-order: stroke; stroke: var(--page); stroke-width: 4px; stroke-linejoin: round; }
+#message { padding: 18vh 0; text-align: center; color: var(--muted); font-size: 18px; }
+#message:empty { display: none; }
+#note { margin: 18px 0 0; color: var(--muted); font-size: 13px; }
+[hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div class="page">
-  <form id="search">
-    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/></svg>
-    <input id="ticker" aria-label="Ticker" placeholder="Search ticker" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false">
-  </form>
-  <header>
-    <h1 id="name"></h1>
-    <div id="price"></div>
-    <div id="change"></div>
-  </header>
-  <main id="main">
-    <svg id="chart" tabindex="0" role="img" aria-label="Weekly stock price for the last 5 years. Use the left and right arrow keys to read a week."></svg>
-    <div id="message" role="status"></div>
+  <div class="top">
+    <header>
+      <h1 id="name"></h1>
+      <div id="price"></div>
+      <div id="detail"></div>
+    </header>
+    <form id="search">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/></svg>
+      <input id="ticker" aria-label="Ticker" placeholder="Search ticker" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    </form>
+  </div>
+  <div id="message" role="status"></div>
+  <main id="main" hidden>
+    <div class="key" id="price-key"></div>
+    <svg class="plot" id="chart" tabindex="0" role="img" aria-label="Weekly stock price for the last 5 years, colored by its price multiple. Use the left and right arrow keys to read a week."></svg>
+    <section id="money-section">
+      <div class="key" id="money-key"></div>
+      <svg class="plot" id="money" role="img" aria-label="Sales and free cash flow for each of the last 5 years"></svg>
+    </section>
+    <p id="note"></p>
   </main>
-  <p id="note"></p>
 </div>
 <script>
 const YEARS = 5;
-const WEEK = 7 * 864e5;
+const DAY = 864e5;
+const RIGHT = 62; // room for the price labels
+const STEPS = 5;
 const $ = id => document.getElementById(id);
-const chart = $("chart");
+const chart = $("chart"), money = $("money");
 
-let points = [];     // [{time, value}], one for each week, oldest first
+let points = [];     // [{time, value, multiple, step}], one for each week, oldest first
+let years = [];      // [{time, sales, growth, cash}], oldest first
+let multiple = null; // {name} of the multiple that colors the line
 let currency = "USD";
 let view = null;     // the scale and the marks that follow the pointer
 let selected = null; // the index of the week under the pointer
@@ -84,26 +104,88 @@ let request = 0;
 
 const date = (time, options) => new Date(time).toLocaleDateString("en-US", { timeZone: "UTC", ...options });
 const day = time => date(time, { month: "short", day: "numeric", year: "numeric" });
-const money = (value, digits = 2) => new Intl.NumberFormat("en-US", {
+const signed = (value, text) => (value < 0 ? "−" : "+") + text;
+const dollars = (value, digits = 2) => new Intl.NumberFormat("en-US", {
   style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits,
 }).format(value);
+const ratio = value => value.toFixed(value < 10 ? 1 : 0);
+
+function big(value) {
+  const size = Math.abs(value);
+  const [unit, letter] = size >= 999.5e9 ? [1e12, "T"] : size >= 999.5e6 ? [1e9, "B"] : [1e6, "M"];
+  const short = size / unit;
+  return (value < 0 ? "−$" : "$") + short.toFixed(short < 9.95 ? 1 : 0) + letter;
+}
 
 function add(parent, tag, attributes = {}, text = "") {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const key in attributes) node.setAttribute(key, attributes[key]);
-  if (text) node.textContent = text;
+  if (text !== "") node.textContent = text;
   parent.append(node);
   return node;
 }
+
+function legend(id, items) {
+  $(id).replaceChildren(...items.map(({ colors, label }) => {
+    const item = document.createElement("span");
+    const box = document.createElement("span");
+    if (colors.length > 1) box.className = "steps";
+    for (const color of colors) box.append(Object.assign(document.createElement("i"), { style: `background: ${color}` }));
+    item.append(box, label);
+    return item;
+  }));
+}
+
+// Data
+
+const rowsOf = (reply, metric, span) => reply.rows
+  .filter(row => row.metric === metric && row.span === span)
+  .map(row => ({ time: Date.parse(row.period_end), value: row.value }));
 
 // The last close of each week in the last 5 years. The first and last days always stay.
 function weekly(rows) {
   const start = new Date(rows.at(-1).time);
   start.setUTCFullYear(start.getUTCFullYear() - YEARS);
   const recent = rows.filter(row => row.time >= start.getTime());
-  const week = row => Math.floor((row.time - 4 * 864e5) / WEEK); // 1970 began on a Thursday
+  const week = row => Math.floor((row.time - 4 * DAY) / (7 * DAY)); // 1970 began on a Thursday
   return recent.filter((row, i) => i === 0 || i === recent.length - 1 || week(row) !== week(recent[i + 1]));
 }
+
+// P/E, unless profits are missing or near zero for part of the time. Then price to sales.
+function chooseMultiple(reply, prices) {
+  const read = (metric, name) => {
+    const byDay = new Map(rowsOf(reply, metric, "day").map(row => [row.time, row.value]));
+    const values = prices.map(point => byDay.get(point.time) ?? null);
+    const sorted = values.filter(value => value !== null).sort((a, b) => a - b);
+    return { name, values, sorted, covered: sorted.length / prices.length };
+  };
+  const at = (sorted, share) => sorted[Math.floor(share * (sorted.length - 1))];
+  const earnings = read("pe", "P/E"), sales = read("ps", "Price to sales");
+  const steady = earnings.covered >= 0.95 && at(earnings.sorted, 0.9) < 6 * at(earnings.sorted, 0.1);
+  if (steady || earnings.covered > sales.covered) return earnings;
+  return sales.covered ? sales : null;
+}
+
+// The newest 12 months, and the same date in the years before it.
+function yearly(reply) {
+  const sales = rowsOf(reply, "revenue", "12m"), cash = rowsOf(reply, "fcf", "12m");
+  const near = (rows, time) => rows.find(row => Math.abs(row.time - time) <= 16 * DAY);
+  const found = [];
+  let row = sales.at(-1);
+  while (row && found.length < YEARS) {
+    const before = near(sales, row.time - 365 * DAY);
+    found.unshift({
+      time: row.time,
+      sales: row.value,
+      growth: before && before.value > 0 ? row.value / before.value - 1 : null,
+      cash: near(cash, row.time)?.value ?? null,
+    });
+    row = before;
+  }
+  return found;
+}
+
+// Price chart
 
 function niceStep(range, count) {
   const rough = range / count;
@@ -111,111 +193,159 @@ function niceStep(range, count) {
   return power * [1, 2, 2.5, 5, 10].find(step => step * power >= rough);
 }
 
-function draw() {
+function drawPrice() {
   chart.replaceChildren();
   view = null;
-  if (!points.length) return;
-
   const values = points.map(point => point.value);
   const highest = Math.max(...values), lowest = Math.min(...values);
   const range = (highest - lowest) || highest;
-  const floor = Math.max(0, lowest - range * 0.08);
-
+  const floor = Math.max(0, lowest - range * 0.06);
   const width = chart.clientWidth, height = chart.clientHeight;
-  const top = 34, bottom = height - 34;
-  const step = niceStep(range, 6);
-  const digits = step < 1 ? 2 : 0;
-  const ticks = [];
-  for (let value = Math.ceil(floor / step) * step; value <= highest; value += step) ticks.push(value);
-  const right = width - 18 - 7.6 * Math.max(...ticks.map(value => money(value, digits).length));
-
+  const top = 22, bottom = height - 28, right = width - RIGHT;
   const first = points[0].time, last = points.at(-1).time;
   const x = time => (time - first) / ((last - first) || 1) * right;
   const y = value => bottom - (value - floor) / (highest - floor) * (bottom - top);
 
-  for (const value of ticks) {
+  const step = niceStep(range, 5), digits = step < 1 ? 2 : 0;
+  for (let value = Math.ceil(floor / step) * step; value <= highest; value += step) {
     add(chart, "line", { x1: 0, x2: right, y1: y(value), y2: y(value), stroke: "var(--grid)" });
-    add(chart, "text", { x: width, y: y(value) + 4.5, "text-anchor": "end" }, money(value, digits));
+    add(chart, "text", { x: right + 12, y: y(value) + 4.5 }, dollars(value, digits));
   }
   for (let year = new Date(first).getUTCFullYear() + 1; year <= new Date(last).getUTCFullYear(); year++) {
     const at = x(Date.UTC(year, 0, 1));
-    if (at > 18 && at < right - 18) add(chart, "text", { x: at, y: height - 6, "text-anchor": "middle" }, year);
+    if (at > 18 && at < right - 18) add(chart, "text", { x: at, y: height - 4, "text-anchor": "middle" }, year);
   }
 
-  const defs = add(chart, "defs");
-  const fade = add(defs, "linearGradient", { id: "fade", x1: 0, x2: 0, y1: 0, y2: 1 });
-  add(fade, "stop", { offset: 0, "stop-color": "var(--trend)", "stop-opacity": 0.2 });
-  add(fade, "stop", { offset: 1, "stop-color": "var(--trend)", "stop-opacity": 0 });
-  const past = add(add(defs, "clipPath", { id: "past" }), "rect", { x: -4, y: 0, height, width: width + 8 });
-
-  const line = "M" + points.map(point => `${x(point.time).toFixed(1)} ${y(point.value).toFixed(1)}`).join("L");
-  const stroke = { d: line, fill: "none", stroke: "var(--trend)", "stroke-width": 2.25, "stroke-linejoin": "round", "stroke-linecap": "round" };
-  add(chart, "path", { ...stroke, "stroke-opacity": 0.25 });
-  const active = add(chart, "g", { "clip-path": "url(#past)" });
-  add(active, "path", { d: `${line}L${x(last)} ${bottom}L0 ${bottom}Z`, fill: "url(#fade)" });
-  add(active, "path", stroke);
-
+  const spot = point => `${x(point.time).toFixed(1)} ${y(point.value).toFixed(1)}`;
+  for (let i = 1; i < points.length;) {
+    const step = points[i].step;
+    let line = `M${spot(points[i - 1])}`;
+    for (; i < points.length && points[i].step === step; i++) line += `L${spot(points[i])}`;
+    add(chart, "path", {
+      d: line, fill: "none", stroke: step === null ? "var(--muted)" : `var(--step-${step})`,
+      "stroke-width": 3, "stroke-linejoin": "round", "stroke-linecap": "round",
+    });
+  }
   view = {
-    x, y, right, past, width,
-    hair: add(chart, "line", { y1: 24, y2: bottom, stroke: "var(--muted)", "stroke-opacity": 0.5 }),
+    x, y, right,
+    hair: add(chart, "line", { y1: 20, y2: bottom, stroke: "var(--muted)", "stroke-opacity": 0.6 }),
     date: add(chart, "text", { y: 13, "text-anchor": "middle" }),
-    halo: add(chart, "circle", { r: 11, fill: "var(--trend)", "fill-opacity": 0.18 }),
-    dot: add(chart, "circle", { r: 5, fill: "var(--trend)", stroke: "var(--page)", "stroke-width": 2 }),
+    dot: add(chart, "circle", { r: 6, stroke: "var(--page)", "stroke-width": 2.5 }),
   };
 }
 
 function read(index) {
   selected = index;
-  const point = points[index ?? points.length - 1];
-  if (!point) return;
+  const point = points[index ?? points.length - 1], first = points[0];
+  if (!point || !view) return;
 
-  const change = point.value - points[0].value;
-  const percent = Math.abs(change / points[0].value * 100);
-  $("price").textContent = money(point.value);
-  $("change").textContent = `${change < 0 ? "−" : "+"}${money(Math.abs(change))} (${percent.toFixed(percent < 100 ? 1 : 0)}%)`;
-  const span = document.createElement("span");
-  const years = (points.at(-1).time - points[0].time) / (365.25 * 864e5);
-  span.textContent = index === null && years > YEARS - 0.1 ? `past ${YEARS} years` : `since ${day(points[0].time)}`;
-  $("change").append(span);
+  const change = point.value / first.value - 1;
+  const parts = [`${signed(change, Math.abs(change * 100).toFixed(Math.abs(change) < 0.1 ? 1 : 0))}% since ${day(first.time)}`];
+  if (multiple && point.multiple !== null) parts.push(`${multiple.name} ${ratio(point.multiple)}`);
+  $("price").textContent = dollars(point.value);
+  $("detail").textContent = parts.join("  ·  ");
 
-  if (!view) return;
-  const scrubbing = index !== null;
   const at = view.x(point.time);
-  view.past.setAttribute("width", scrubbing ? at + 4 : view.width + 8);
-  for (const mark of [view.dot, view.halo]) {
-    mark.setAttribute("cx", at);
-    mark.setAttribute("cy", view.y(point.value));
-  }
-  for (const mark of [view.hair, view.date]) mark.setAttribute("visibility", scrubbing ? "visible" : "hidden");
+  view.dot.setAttribute("cx", at);
+  view.dot.setAttribute("cy", view.y(point.value));
+  view.dot.setAttribute("fill", point.step === null ? "var(--muted)" : `var(--step-${point.step})`);
+  for (const mark of [view.hair, view.date]) mark.setAttribute("visibility", index === null ? "hidden" : "visible");
   view.hair.setAttribute("x1", at);
   view.hair.setAttribute("x2", at);
-  view.date.setAttribute("x", Math.min(view.width - 42, Math.max(42, at)));
+  view.date.setAttribute("x", Math.min(view.right, Math.max(42, at)));
   view.date.textContent = day(point.time);
 }
 
-function show(reply, rows) {
-  currency = rows[0].unit;
-  points = weekly(rows.map(row => ({ time: Date.parse(row.period_end), value: row.value })));
-  const fell = points.at(-1).value < points[0].value;
-  document.documentElement.style.setProperty("--trend", fell ? "var(--down)" : "var(--up)");
-  document.title = `${reply.ticker} · onechart`;
-  $("name").textContent = reply.name || reply.ticker;
-  if (reply.name) $("name").append(Object.assign(document.createElement("span"), { textContent: ` ${reply.ticker}` }));
-  $("note").textContent = reply.errors.yahoo ? `Yahoo is down. These prices are from ${day(Date.parse(reply.refreshed_at.yahoo))}.` : "";
+// Sales and cash chart
+
+function drawMoney() {
+  money.replaceChildren();
+  $("money-section").hidden = !years.length;
+  if (!years.length) return;
+
+  const width = money.clientWidth, height = money.clientHeight, right = width - RIGHT;
+  const small = right < 520;
+  const highest = Math.max(...years.map(year => year.sales));
+  const lowest = Math.min(0, ...years.map(year => year.cash ?? 0));
+  const top = small ? 40 : 24, bottom = height - (lowest < 0 ? 46 : 30);
+  const y = value => bottom - (value - lowest) / (highest - lowest) * (bottom - top);
+  const slot = right / years.length, wide = Math.min(slot * 0.74, 150), zero = y(0);
+  const label = (x, y, text, strong = true) => add(money, "text", {
+    x, y, "text-anchor": "middle", class: strong ? "value halo" : "halo",
+  }, text);
+
+  years.forEach((year, i) => {
+    const x = slot * (i + 0.5), salesTop = y(year.sales);
+    add(money, "rect", { x: x - wide / 2, width: wide, y: salesTop, height: zero - salesTop, rx: 3, fill: "var(--sales)" });
+    if (year.cash !== null) {
+      const cashAt = y(year.cash), burned = year.cash < 0;
+      add(money, "rect", {
+        x: x - wide * 0.28, width: wide * 0.56, y: Math.min(zero, cashAt), height: Math.max(1.5, Math.abs(zero - cashAt)),
+        rx: 2, fill: burned ? "var(--burn)" : "var(--cash)",
+      });
+      label(x, burned ? cashAt + 15 : cashAt - 6, big(year.cash));
+    }
+    // Lift the sales label when the cash label is in its place.
+    const crowded = year.cash > 0 && y(year.cash) - salesTop < 16;
+    const at = crowded ? y(year.cash) - 23 : salesTop - 8;
+    const growth = year.growth === null ? "" : `${signed(year.growth, Math.abs(year.growth * 100).toFixed(0))}%`;
+    label(x, at, small || !growth ? big(year.sales) : `${big(year.sales)}  ${growth}`);
+    if (small && growth) label(x, at - 15, growth, false);
+    label(x, height - 4, date(year.time, { month: "short", year: small ? "2-digit" : "numeric" }), false);
+  });
+  add(money, "line", { x1: 0, x2: right, y1: zero, y2: zero, stroke: "var(--muted)" });
 }
 
-function clear(title) {
-  points = [];
-  document.title = "onechart";
-  $("name").textContent = title;
-  $("price").textContent = $("change").textContent = $("note").textContent = "";
+// Loading
+
+function show(reply, prices) {
+  currency = reply.rows.find(row => row.metric === "price").unit;
+  points = weekly(prices);
+  multiple = chooseMultiple(reply, points);
+  const sorted = multiple?.sorted ?? [];
+  points = points.map((point, i) => {
+    const value = multiple?.values[i] ?? null;
+    const rank = value === null ? null : sorted.filter(other => other < value).length / sorted.length;
+    return { ...point, multiple: value, step: rank === null ? null : Math.min(STEPS - 1, Math.floor(rank * STEPS)) };
+  });
+  years = yearly(reply);
+
+  document.title = `${reply.ticker} · onechart`;
+  $("name").replaceChildren(reply.name || reply.ticker);
+  if (reply.name) $("name").append(Object.assign(document.createElement("span"), { textContent: ` ${reply.ticker}` }));
+
+  const colors = Array.from({ length: STEPS }, (_, i) => `var(--step-${i})`);
+  legend("price-key", multiple ? [{
+    colors, label: `${multiple.name}, from ${ratio(sorted[0])} (low) to ${ratio(sorted.at(-1))} (high)`,
+  }] : []);
+  legend("money-key", [
+    { colors: ["var(--sales)"], label: "Sales, 12 months" },
+    ...(years.some(year => year.cash >= 0 && year.cash !== null) ? [{ colors: ["var(--cash)"], label: "Free cash flow" }] : []),
+    ...(years.some(year => year.cash < 0) ? [{ colors: ["var(--burn)"], label: "Cash burned" }] : []),
+  ]);
+
+  const notes = [];
+  if (!years.length) notes.push("The SEC has no sales figures for this ticker.");
+  else if (years.some(year => year.cash === null)) notes.push("Some years have no free cash flow figure.");
+  for (const source in reply.errors) {
+    const saved = reply.refreshed_at[source];
+    notes.push(`${source === "sec" ? "The SEC" : "Yahoo"} did not answer.${saved ? ` Its data is from ${day(Date.parse(saved))}.` : ""}`);
+  }
+  $("note").textContent = notes.join(" ");
+}
+
+function draw() {
+  if ($("main").hidden) return;
+  drawPrice();
+  drawMoney();
+  read(selected);
 }
 
 async function load(symbol) {
   const mine = ++request;
   $("ticker").value = "";
   $("main").classList.add("loading");
-  $("message").textContent = points.length ? "" : `Loading ${symbol}`;
+  if ($("main").hidden) $("message").textContent = `Loading ${symbol}`;
 
   let reply = null, message = "";
   try {
@@ -228,13 +358,18 @@ async function load(symbol) {
   }
   if (mine !== request) return;
 
-  const rows = reply ? reply.rows.filter(row => row.metric === "price") : [];
-  if (rows.length) show(reply, rows);
-  else clear(symbol);
-  $("message").textContent = rows.length ? "" : message || "No price found for this ticker";
+  const prices = reply ? rowsOf(reply, "price", "day") : [];
   $("main").classList.remove("loading");
+  $("main").hidden = !prices.length;
+  $("message").textContent = prices.length ? "" : message || "No price found for this ticker";
+  selected = null;
+  if (prices.length) show(reply, prices);
+  else {
+    document.title = "onechart";
+    $("name").textContent = symbol;
+    $("price").textContent = $("detail").textContent = "";
+  }
   draw();
-  read(null);
 }
 
 const fromAddress = () => decodeURIComponent(location.hash.slice(1)).trim().toUpperCase();
@@ -270,7 +405,7 @@ chart.onkeydown = event => {
 };
 
 window.onhashchange = () => load(fromAddress() || "AAPL");
-new ResizeObserver(() => { draw(); read(selected); }).observe($("main"));
+new ResizeObserver(draw).observe(document.body);
 load(fromAddress() || "AAPL");
 </script>
 </body>

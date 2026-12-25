@@ -1,4 +1,4 @@
-"""Revenue, free cash flow, and diluted EPS from SEC company filings.
+"""Revenue, free cash flow, diluted EPS, and share count from SEC company filings.
 
 Filings are not uniform. Companies change labels, report cash flow only as
 year-to-date totals, and state old EPS before later splits. This module turns
@@ -43,6 +43,12 @@ CAPEX = [
 ]
 SOFTWARE = ["PaymentsToDevelopSoftware"]
 EPS = ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]
+SHARES = [
+    "WeightedAverageNumberOfDilutedSharesOutstanding",
+    "WeightedAverageNumberOfSharesOutstandingBasicAndDiluted",
+    "WeightedAverageNumberOfShareOutstandingBasicAndDiluted",
+    "WeightedAverageNumberOfSharesOutstandingBasic",
+]
 FORMS = ("10-", "20-F", "40-F")
 
 # The SEC gives the smallest companies 90 days to file a 10-K.
@@ -234,6 +240,24 @@ def measure_eps(facts, splits):
     return measure(facts | {"BasicLoss": losses}, [*EPS, "BasicLoss"], "USD/shares", splits)
 
 
+def measure_shares(facts, splits):
+    """Return (quarter averages, year averages) of the diluted share count.
+
+    These are averages, so a fourth quarter cannot be calculated from totals.
+    """
+    more_shares = [(day, 1 / ratio) for day, ratio in splits]
+    quarters, years = {}, {}
+    for label in SHARES:
+        rows = facts.get(label, {}).get("units", {}).get("shares", [])
+        for _, start, end, value in filed_values(rows, more_shares):
+            days = (end - start).days
+            if is_quarter(days):
+                quarters.setdefault(end, value)
+            elif is_year(days):
+                years.setdefault(end, value)
+    return quarters, years
+
+
 def free_cash_flow(cash, capex, software):
     """Operating cash less equipment and capitalized software."""
     return {
@@ -257,6 +281,7 @@ def parse(ticker, replies):
 
     revenue = measure(facts, REVENUE)
     eps = measure_eps(facts, splits)
+    shares = measure_shares(facts, splits)
     filed = filing_dates(facts)
 
     rows = []
@@ -265,6 +290,7 @@ def parse(ticker, replies):
             ("revenue", "USD"): revenue[i],
             ("fcf", "USD"): free_cash_flow(cash[i], capex[i], software[i]),
             ("eps", "USD/share"): eps[i],
+            ("shares", "shares"): shares[i],
         }
         for (metric, unit), values in found.items():
             for end, value in values.items():

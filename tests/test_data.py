@@ -122,6 +122,18 @@ def test_sec_uses_the_larger_equipment_label():
     assert parse(facts)["fcf", "12m", "2023-12-31"].value == 80
 
 
+def test_sec_share_counts_are_filed_averages_on_todays_split_basis():
+    rows = [
+        filed("2023-07-01", "2023-09-30", 10, "2023-11-01"),
+        filed("2023-01-01", "2023-09-30", 9, "2023-11-01"),
+        filed("2023-01-01", "2023-12-31", 9.5, "2024-02-01", "10-K"),
+    ]
+    name = "WeightedAverageNumberOfDilutedSharesOutstanding"
+    found = parse(label(name, rows, "shares"), [["2023-12-01T00:00:00-05:00", 2.0]])
+    assert {key[1:]: row.value for key, row in found.items()} == {
+        ("quarter", "2023-09-30"): 20, ("12m", "2023-12-31"): 9.5}
+
+
 def test_sec_joins_only_the_same_company():
     old = label("NetIncomeLoss", YEAR_TO_DATE[:2])
     same = label("NetIncomeLoss", YEAR_TO_DATE[1:2])
@@ -169,9 +181,18 @@ def test_pe_uses_only_public_positive_current_eps():
     ]
     days = ["2024-01-15", "2024-04-15", "2024-05-01", "2024-08-01", "2026-01-01"]
     prices = [(make("price", day, 40, span="day", unit="USD"), "single") for day in days]
-    found = service.price_to_earnings(prices, eps)
+    found = service.price_multiple("pe", prices, eps)
     assert [(r.period_end.isoformat(), r.value, check) for r, check in found] == [
         ("2024-04-15", 20, "agree"), ("2024-05-01", 10, "single")]
+
+
+def test_sales_per_share_prefers_the_quarter_average():
+    sales = [(make("revenue", value=100, unit="USD"), "agree"), (make("revenue", "2023-12-31", 90, unit="USD"), "agree")]
+    shares = [
+        (make("shares", value=10, span="quarter", unit="shares"), "single"),
+        (make("shares", value=20, unit="shares"), "single"),
+    ]
+    assert service.sales_per_share(sales, shares) == [(make("revenue", value=10), "agree")]
 
 
 # Cache

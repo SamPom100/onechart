@@ -21,4 +21,5 @@ ORDER = {
     "revenue": ["sec"],
     "fcf": ["sec"],
     "eps": ["sec"],
+    "shares": ["sec"],
 }

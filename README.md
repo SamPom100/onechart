@@ -1,6 +1,9 @@
 # onechart
 
-One chart for one stock. It shows the price for the last 5 years.
+Two charts for one stock, for the last 5 years:
+
+- **Price.** The color shows the P/E: green when it is low for this company, red when it is high. A company with little or no profit uses price to sales.
+- **Sales and free cash flow** in dollars, for each 12 months. Red below the line means that the company burned cash.
 
 ```bash
 ./run.sh
@@ -24,18 +27,20 @@ One row looks like this (`data/model.py`):
 
 | Field | Meaning |
 |---|---|
-| `metric` | `price`, `revenue`, `fcf`, `eps`, or `pe` |
+| `metric` | `price`, `revenue`, `fcf`, `eps`, `shares`, `pe`, or `ps` |
 | `span` | `day`, `quarter`, or `12m` |
 | `period_end` | Last day of the period |
 | `known_on` | Day that the value became public |
-| `value`, `unit` | Full dollars, dollars per share, or a ratio |
+| `value`, `unit` | Full dollars, dollars per share, shares, or a ratio |
 | `source` | Provider name |
 | `check` | `agree`, `disagree`, or `single` when no other provider has it |
 
 - Each value is what the company first reported, not a later restatement.
 - Per-share values use today's share count, so splits do not show as jumps.
 - Free cash flow is operating cash less equipment and capitalized software.
-- P/E is the price divided by the 12-month diluted EPS that was public on that day.
+- `pe` is the price divided by the 12-month diluted EPS that was public on that day.
+- `ps` is the price divided by the 12-month sales per share that were public on that day.
+- `shares` is the average diluted count that the company filed. It is never calculated for a missing quarter.
 - A missing value has no row.
 
 ### Add a provider
