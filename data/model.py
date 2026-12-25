@@ -8,7 +8,7 @@ METRICS = {
     "price", "revenue", "revenue_growth", "operating_income", "interest", "net_income", "fcf", "stock_pay",
     "eps", "shares", "debt", "cash", "equity",
     "dividends", "fee", "top_10", "expected_growth", "market_pe",
-    "pe", "operating_pe", "ps", "pb", "pd", "fcf_after_stock_pay", "net_debt", "roic", "roe",
+    "pe", "operating_pe", "ps", "pd", "fcf_after_stock_pay", "net_debt", "share_count",
     "margin", "restated",
 }
 SPANS = {"day", "quarter", "12m"}

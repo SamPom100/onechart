@@ -9,20 +9,22 @@ The title says if the price is high or low **against the past of the same compan
 
 - **Multiple:** P/E on operating profit. If that has gaps or swings too much, the filed P/E. If that does too, price to revenue.
 - **Edge:** a label starts 5% outside the usual range and ends at the edge of the range, so it does not change each week.
-- **Profit check:** when today's profit per $1 changes the P/E by 15% or more against its 5-year middle, the page shows the P/E at that middle. "If its profit lasts" means that the label is different there.
+- **Profit check:** when today's profit per $1 changes the P/E by 15% or more against its 5-year middle, the title of the chart gives the P/E at that middle when you hold the pointer over it. "If its profit lasts" means that the label is different there, or that the label uses price to revenue, which does not show profit.
 - **Market:** the P/E of the S&P 500 is next to the P/E of the company. The index uses filed earnings, and the company uses operating profit, so a small difference means nothing.
 - **No label** when the data covers less than 95% of the weeks or less than a year, or for 4 quarters after a filing restates the revenue of last year by more than 10%. That is a sign of a spin-off or a sale. An acquisition does not show.
 
 Four numbers are below the charts, each with up to 9 years of history and its value 3, 6, and 9 years ago:
 
 - **Revenue growth** compares the newest quarter with the same quarter one year ago. The open dot is what analysts expect for the next 12 months. It needs at least 5 analysts.
-- **Profit per $1** is the part of each dollar of revenue that stays as operating profit in 12 months.
+- **Kept from each $1** is the part of each dollar of revenue that stays as operating profit in 12 months. The dotted line is its middle of the last 5 years.
 - **Debt minus cash** is debt less cash and short-term investments, without leases. It is red above 3 years of operating profit.
-- **Return on capital** is operating profit after a flat 21% tax, divided by debt plus equity less cash. It is red below 10%.
+- **Shares since** a year is the change in the number of shares, with the shares promised to staff. Fewer shares mean that each one is a larger part of the company. The count starts one year after an IPO, and again after a reverse split that Yahoo does not list.
+
+Hold the pointer over a title or a number to read what it means.
 
 Some tickers show other figures:
 
-- **Finance companies:** net profit, return on equity, and price to book in place of debt and return on capital. Customer money moves through their cash and debt, so those figures mean little.
+- **Finance companies:** net profit, and the owners' money in place of debt. Customer money moves through their cash and debt, so those figures mean little.
 - **Funds that follow the S&P 500:** the P/E of the index against its range since 1990, dividends for one share, dividend yield, largest holdings, and cost.
 - **Other funds:** the same, but with no usual range, because there is no free P/E history. Dividends are not used as a price test: they gave a different answer from the P/E for the S&P 500.
 
@@ -53,7 +55,7 @@ One row looks like this (`data/model.py`):
 
 | Field | Meaning |
 |---|---|
-| `metric` | From a provider: `price`, `revenue`, `revenue_growth`, `operating_income`, `fcf`, `stock_pay`, `interest`, `net_income`, `eps`, `shares`, `debt`, `cash`, `equity`, `dividends`, `fee`, `top_10`, `expected_growth`, `market_pe`. Calculated: `pe`, `operating_pe`, `ps`, `pb`, `pd`, `fcf_after_stock_pay`, `net_debt`, `margin`, `restated`, `roic`, `roe` |
+| `metric` | From a provider: `price`, `revenue`, `revenue_growth`, `operating_income`, `fcf`, `stock_pay`, `interest`, `net_income`, `eps`, `shares`, `debt`, `cash`, `equity`, `dividends`, `fee`, `top_10`, `expected_growth`, `market_pe`. Calculated: `pe`, `operating_pe`, `ps`, `pd`, `fcf_after_stock_pay`, `net_debt`, `margin`, `restated`, `share_count` |
 | `span` | `day`, `quarter`, or `12m` |
 | `period_end` | Last day of the period |
 | `known_on` | Day that the value became public |
@@ -67,7 +69,7 @@ One row looks like this (`data/model.py`):
 - Free cash flow is operating cash less equipment and capitalized software. A company with no software label uses its purchases of intangible assets.
 - `pe` is the price divided by the 12-month diluted EPS that was public on that day.
 - `operating_pe` uses operating income less interest and a flat 21% tax. It leaves out gains on investments, which doubled the 2026 profit of Alphabet. The page shows this one as the P/E.
-- `ps`, `pb`, and `pd` are the price divided by 12-month sales, equity, and 12-month dividends per share.
+- `ps` and `pd` are the price divided by 12-month sales and 12-month dividends per share.
 - `shares` is the average diluted count that the company filed. For a multiple, net income divided by EPS fills a missing count.
 - `dividends` has no value for a year with a missing payment.
 - `debt`, `cash`, and `equity` have the span `day`. `cash` includes short-term investments. `debt` leaves out leases.

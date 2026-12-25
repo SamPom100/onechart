@@ -53,7 +53,9 @@ input:focus-visible, #chart:focus-visible { outline: 2px solid var(--focus); out
 .panel { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; margin-top: clamp(8px, 2.4vh, 24px); }
 .panel h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
 .panel h2 span { color: var(--muted); font-weight: 400; }
-.panel p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 18px; margin: 1px 0 8px; font-size: 13px; color: var(--muted); }
+#price-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 8px; }
+#price-title .key { margin-left: auto; font-size: 13px; letter-spacing: 0; }
+.panel p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 18px; margin: -6px 0 8px; font-size: 13px; color: var(--muted); }
 .key { display: inline-flex; align-items: center; gap: 7px; }
 .key i { display: flex; }
 .key b { width: 18px; height: 8px; }
@@ -71,7 +73,7 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
 .facts .then { fill: var(--ink); font-size: 13px; font-weight: 600; }
 .facts small { display: block; font-size: 13px; line-height: 1.35; color: var(--muted); }
 #message { margin: auto; text-align: center; color: var(--muted); font-size: 18px; }
-#message:empty, #note:empty, .panel h2:empty, .panel p:empty { display: none; }
+#message:empty, #note:empty, .panel #price-title:empty, .panel h2:empty, .panel p:empty { display: none; }
 #note { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
 @media (max-width: 520px) {
   .top { flex-wrap: nowrap; align-items: flex-start; gap: 12px; }
@@ -82,15 +84,16 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
   form { width: 120px; align-self: flex-start; }
   #price-panel { flex-grow: 1.2; }
   .facts { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
-  #money-text, .explain { display: none; }
   .plot text { font-size: 12px; }
   .plot .value { font-size: 15px; }
   .facts small { font-size: 12px; }
-  .facts > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
+  .facts > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: baseline; align-content: start; }
+  .facts h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .facts svg, .facts small { grid-column: 1 / -1; }
   .facts strong { font-size: 17px; }
   .facts svg { height: 66px; }
 }
-@media (max-height: 740px) { #money-text { display: none; } .facts svg { height: 58px; } }
+@media (max-height: 740px) { .facts svg { height: 58px; } }
 @media (max-width: 520px) and (max-height: 740px) { .facts svg { display: none; } }
 @media (max-height: 640px) { .facts svg { display: none; } #note { display: none; } .facts small { display: none; } .facts strong { font-size: 18px; } .panel p { display: none; } .panel h2 { margin-bottom: 4px; font-size: 15px; } }
 [hidden] { display: none !important; }
@@ -118,10 +121,9 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
     </section>
     <section class="panel" id="money-panel">
       <h2 id="money-title"></h2>
-      <p id="money-text"></p>
       <svg class="plot" id="money" role="img" aria-label="Revenue, operating profit, and free cash flow for the last 5 years"></svg>
     </section>
-    <section class="facts" id="facts" aria-label="Growth, profit, debt, and return on capital"></section>
+    <section class="facts" id="facts" aria-label="Growth, profit, debt, and number of shares"></section>
     <p id="note"></p>
   </main>
 </div>
@@ -441,12 +443,11 @@ const billions = value => big(Math.abs(value) >= 1e9 && Math.abs(value) < 999.5e
 // What each number means, for the pointer.
 const HINTS = {
   "Revenue growth": "The newest quarter against the same quarter one year ago. The open dot is what analysts expect for the next 12 months.",
-  "Profit per $1": "What the company keeps of each $1 of revenue, in the last 12 months.",
+  "Kept from each $1": "The profit on each $1 of revenue, in the last 12 months. The dotted line is the middle of the last 5 years.",
   "Debt minus cash": "Borrowed money less cash, without leases. It is red when it is over 3 years of operating profit.",
   "Cash minus debt": "Cash less borrowed money, without leases.",
-  "Return on capital": "The yearly operating profit after tax on each $100 that owners and lenders put in. It is red below 10%.",
-  "Return on equity": "The yearly net profit on each $100 of the owners' money. It is red below 10%.",
-  "Price to book": "What you pay for each $1 of the owners' money.",
+  "Owners' money": "What the company owns less what it owes.",
+  "Number of shares": "The company is cut into this many parts.",
 };
 
 // Revenue growth of the newest quarter, with what analysts expect, and the profit on each dollar.
@@ -460,19 +461,26 @@ function trendFacts(reply, newest) {
       next: rowsOf(reply, "expected_growth", "day").at(-1)?.value,
     });
   }
-  if (newest(margin) !== null) found.push({ name: "Profit per $1", color: color(newest(margin)), rows: margin, limit: 0, format: cents });
+  if (newest(margin) !== null) {
+    const recent = margin.filter(row => row.time >= points[0].time).map(row => row.value);
+    found.push({ name: "Kept from each $1", color: color(newest(margin)), rows: margin, usual: spread(recent).middle, format: cents });
+  }
   return found;
 }
 
-// A bank: what it earns on the owners' money, and the price of that money.
-function bankFacts(reply) {
-  const returns = rowsOf(reply, "roe", "12m"), book = weekly(rowsOf(reply, "pb", "day"), HISTORY);
-  const found = [];
-  if (returns.length) {
-    found.push({ name: "Return on equity", color: returns.at(-1).value < 0.1 ? "var(--burn)" : "var(--cash)", rows: returns, limit: 0.1, format: percent });
-  }
-  if (book.length) found.push({ name: "Price to book", color: "var(--ink)", rows: book, limit: 1, format: ratio });
-  return found;
+// How many parts the company is cut into. Fewer shares mean a larger part for each owner.
+function shareFacts(reply, newest) {
+  const rows = rowsOf(reply, "share_count", "quarter");
+  if (newest(rows) === null) return [];
+  const last = rows.at(-1), first = rows.find(row => row.time >= last.time - (YEARS * 365.25 + 16) * DAY);
+  const count = value => big(value).replace(/^\D/, "");
+  if (first.time > last.time - 300 * DAY) return [{ name: "Number of shares", color: "var(--ink)", rows, format: count }];
+  const change = Math.round((last.value / first.value - 1) * 100);
+  return [{
+    name: `Shares since ’${date(first.time, { year: "2-digit" })}`, rows, format: count,
+    now: `${change < 0 ? "−" : change ? "+" : ""}${Math.abs(change)}%`,
+    color: change < 0 ? "var(--cash)" : change ? "var(--burn)" : "var(--ink)",
+  }];
 }
 
 function fundFacts(reply) {
@@ -494,46 +502,37 @@ function fundFacts(reply) {
   return found;
 }
 
-// Growth and profit, then debt and return on capital.
+// Growth and profit, then debt and the number of shares.
 function chooseFacts(reply) {
   if (fund) return fundFacts(reply);
-  const debt = rowsOf(reply, "net_debt", "day"), returns = rowsOf(reply, "roic", "12m");
-  const good = "var(--cash)", bad = "var(--burn)", plain = "var(--ink)", none = "var(--muted)";
   // The balance of the newest quarter can arrive later than its revenue.
   const newest = rows => rows.length && income.length && rows.at(-1).time > income.at(-1).time - 100 * DAY ? rows.at(-1).value : null;
-  const trends = trendFacts(reply, newest);
-  if (!debt.length && !returns.length) return [...trends, ...bankFacts(reply)];
-  const owed = newest(debt), earned = profitName === "Operating profit" ? newest(profit) : null, rate = newest(returns);
+  return [...trendFacts(reply, newest), ...balanceFacts(reply, newest), ...shareFacts(reply, newest)];
+}
 
-  let first = { name: "Debt minus cash", value: "Unknown", color: none, note: "Its filings do not give a full debt figure" };
-  if (owed !== null && owed <= 0) {
+function balanceFacts(reply, newest) {
+  if (reply.kind === "finance") {
+    const equity = rowsOf(reply, "equity", "day");
+    return newest(equity) === null ? [] : [{ name: "Owners' money", color: "var(--ink)", rows: equity, format: big, short: billions }];
+  }
+  const debt = rowsOf(reply, "net_debt", "day"), owed = newest(debt);
+  if (owed === null) return income.length ? [{ name: "Debt minus cash", value: "Unknown", color: "var(--muted)", note: "Not in its filings" }] : [];
+  if (owed <= 0) {
     // The line goes up when the cash grows.
-    first = { name: "Cash minus debt", color: good, rows: debt.map(row => ({ ...row, value: -row.value })), limit: 0, format: big, short: billions };
-  } else if (owed !== null) {
-    const heavy = earned !== null && owed > 3 * earned;
-    first = { name: "Debt minus cash", color: heavy ? bad : plain, rows: debt, limit: 0, format: big, short: billions };
+    return [{ name: "Cash minus debt", color: "var(--cash)", rows: debt.map(row => ({ ...row, value: -row.value })), limit: 0, format: big, short: billions }];
   }
-
-  let second = { name: "Return on capital", value: "Unknown", color: none, note: "Its filings do not give enough figures" };
-  if (rate !== null) {
-    // Above 100%, the company has so little capital that the exact number means nothing.
-    second = {
-      name: "Return on capital", color: rate < 0.1 ? bad : good, rows: returns, limit: 0.1,
-      format: value => value > 1 ? "Over 100%" : percent(value), short: value => value > 1 ? ">100%" : percent(value),
-    };
-  } else if (earned !== null && earned <= 0) {
-    second = { name: "Return on capital", value: "None", color: bad, note: "It makes an operating loss" };
-  }
-  return [...trends, first, second];
+  const earned = profitName === "Operating profit" ? newest(profit) : null;
+  const heavy = earned !== null && owed > 3 * earned;
+  return [{ name: "Debt minus cash", color: heavy ? "var(--burn)" : "var(--ink)", rows: debt, limit: 0, format: big, short: billions }];
 }
 
 function drawFacts() {
   $("facts").hidden = !facts.length;
-  $("facts").replaceChildren(...facts.map(({ name, color, value, rows, format, note = "" }) => {
-    const cell = Object.assign(document.createElement("div"), { title: HINTS[name] ?? "" });
+  $("facts").replaceChildren(...facts.map(({ name, color, value, rows, format, now, note = "" }) => {
+    const cell = Object.assign(document.createElement("div"), { title: HINTS[name] ?? (name.startsWith("Shares") ? "Fewer shares mean that each share is a larger part of the company. The count includes shares promised to staff." : "") });
     cell.append(
       Object.assign(document.createElement("h2"), { textContent: name }),
-      Object.assign(document.createElement("strong"), { textContent: value ?? format(rows.at(-1).value), style: `color: ${color}` }),
+      Object.assign(document.createElement("strong"), { textContent: value ?? now ?? format(rows.at(-1).value), style: `color: ${color}` }),
       note ? Object.assign(document.createElement("small"), { textContent: note }) : document.createElementNS("http://www.w3.org/2000/svg", "svg"),
     );
     return cell;
@@ -547,12 +546,12 @@ function drawFacts() {
 
 // One small line. The dotted level is the one that matters, and the values below are for past years.
 // Return a function that puts a ring on one row, or hides it.
-function drawFact(svg, { rows, color, format, short = format, limit = null, next = null }) {
+function drawFact(svg, { rows, color, format, short = format, limit = null, next = null, usual = null }) {
   const width = svg.clientWidth, height = svg.clientHeight - 30; // two lines of text
   const end = rows.at(-1).time, last = end + 365 * DAY;          // room for the next year
   const ago = years => rows.find(row => Math.abs(end - years * 365.25 * DAY - row.time) <= 16 * DAY);
   const shown = rows.filter(row => row.time >= end - (HISTORY * 365.25 + 16) * DAY);
-  const levels = [limit, next, ...shown.map(row => row.value)].filter(value => value !== null);
+  const levels = [limit, next, usual, ...shown.map(row => row.value)].filter(value => value !== null);
   const high = Math.max(...levels), low = Math.min(...levels), start = end - HISTORY * 365.25 * DAY;
   const x = time => 4 + Math.max(0, (time - start) / (last - start)) * (width - 8);
   const y = value => 5 + (high - value) / ((high - low) || 1) * (height - 10);
@@ -573,6 +572,10 @@ function drawFact(svg, { rows, color, format, short = format, limit = null, next
 
   if (limit !== null) add(svg, "line", { x1: 0, x2: width, y1: y(limit), y2: y(limit), stroke: "var(--muted)", "stroke-dasharray": "3 4", "stroke-opacity": 0.7 });
   add(svg, "path", { d: curve(shown.map(row => [x(row.time), y(row.value)])), fill: "none", stroke: color, "stroke-width": 2.5 });
+  if (usual !== null) {
+    add(svg, "line", { x1: x(points[0].time), x2: width, y1: y(usual), y2: y(usual), stroke: "var(--muted)", "stroke-dasharray": "3 4" });
+    label(width, short(usual), "usual");
+  }
   if (next !== null) {
     add(svg, "line", { x1: x(end), y1: y(rows.at(-1).value), x2: x(last), y2: y(next), stroke: color, "stroke-width": 2.5, "stroke-dasharray": "2 4" });
     add(svg, "circle", { cx: x(last), cy: y(next), r: 3.5, fill: "var(--page)", stroke: color, "stroke-width": 2 });
@@ -595,9 +598,9 @@ function drawFact(svg, { rows, color, format, short = format, limit = null, next
 
 // Show each number on one day, or the newest one.
 function readFacts(time) {
-  facts.forEach(({ value, rows, format, point }, i) => {
+  facts.forEach(({ value, rows, format, point, now }, i) => {
     const row = time === null ? rows?.at(-1) : rows?.findLast(row => row.time <= time);
-    $("facts").children[i].querySelector("strong").textContent = value ?? (row ? format(row.value) : "–");
+    $("facts").children[i].querySelector("strong").textContent = value ?? (time === null && now ? now : row ? format(row.value) : "–");
     point?.(time === null ? null : row);
   });
 }
@@ -616,7 +619,7 @@ function verdict(reply) {
   const { now, margin, middle, normal } = profitCheck(reply), market = rowsOf(reply, "market_pe", "day").at(-1)?.value;
   const changed = newCompany(reply), part = text => Object.assign(document.createElement("span"), { textContent: ` ${text}` });
   const title = $("price-title"), text = $("price-text");
-  text.replaceChildren();
+  text.textContent = title.title = "";
   if (changed) {
     title.textContent = "No comparison with its own past";
     text.textContent = `It cut last year's revenue by ${percent(-changed.value)} in its reports, as after a spin-off. For 4 quarters, its totals mix the old and the new company.`;
@@ -625,9 +628,10 @@ function verdict(reply) {
   }
   const unusual = normal && Math.abs(normal / now - 1) >= 0.15; // the profit of today is far from its middle
   const label = multiple ? judge(multiple.values, multiple) : 0;
-  // The same label with a usual profit. When it differs, the label depends on the profit of today.
-  const usualLabel = unusual && multiple?.name === "P/E" ? judge([normal], multiple) : label;
-  const level = now === null ? "" : `P/E ${ratio(now)}${unusual && usualLabel === label ? ` (${ratio(normal)} at its middle profit)` : ""}${fund || !market ? "" : `, S&P 500 ${ratio(market)}`}.`;
+  // The label depends on the profit of today when a usual profit gives another one. Price to revenue
+  // does not show the profit at all.
+  const depends = unusual && (multiple?.name !== "P/E" || judge([normal], multiple) !== label);
+  const level = now === null ? "" : `P/E ${ratio(now)}${fund || !market ? "" : `, S&P 500 ${ratio(market)}`}`;
   if (!multiple) {
     const weeks = Math.max(...["operating_pe", "pe", "ps"].map(metric => weekly(rowsOf(reply, metric, "day")).length));
     title.textContent = fund ? "Price" : income.length ? "No comparison with its own past" : "";
@@ -638,8 +642,8 @@ function verdict(reply) {
   }
 
   title.textContent = ["Cheaper than its own past", "In line with its own past", "More expensive than its own past"][label + 1]
-    + (usualLabel > label ? ", if its profit lasts" : usualLabel < label ? ", if its profit stays low" : "");
-  title.append(part(level || "No profit, so no P/E."));
+    + (!depends ? "" : normal > now ? ", if its profit lasts" : ", if its profit stays low");
+  title.append(part(level || "No P/E"));
 
   const first = points[multiple.start].time, age = (points.at(-1).time - first) / (365 * DAY);
   const span = fund ? `the time since ${date(INDEX_START, { year: "numeric" })}` : age > YEARS - 0.1 ? `the last ${YEARS} years`
@@ -657,12 +661,12 @@ function verdict(reply) {
   if (multiple.metric === "operating_pe" && filed?.time === points.at(-1).time && Math.abs(now / filed.value - 1) >= 0.15) {
     parts.push(`With gains and losses from outside the business, it is ${ratio(filed.value)}.`);
   }
-  const explain = Object.assign(document.createElement("span"), { textContent: parts.join(" "), className: "explain" });
+  title.title = parts.join(" ");
   const key = document.createElement("span"), steps = document.createElement("i");
   key.className = "key";
   for (let i = 0; i < STEPS; i++) steps.append(Object.assign(document.createElement("b"), { style: `background: var(--step-${i})` }));
   key.append("Low", steps, `High ${multiple.name.replace("Price", "price")}`);
-  text.append(explain, key);
+  title.append(key);
 }
 
 // The title of the lower chart.
@@ -678,7 +682,7 @@ function moneyTitle(usualCash) {
     title = growth ? `Dividends ${growth < 0 ? "fell" : "grew"} ${Math.abs(growth)}% in a year` : "Dividends did not change in a year";
   }
   $("money-title").textContent = title;
-  $("money-text").textContent = (fund ? "12-month totals for one share." : "12-month totals.") + (cash === usualCash || kept === null || free === null ? ""
+  $("money-title").title = (fund ? "12-month totals for one share." : "12-month totals.") + (cash === usualCash || kept === null || free === null ? ""
     : ` Cash kept is free cash flow after ${big(free - kept)} of stock pay to staff. Before stock pay, it is ${big(free)}.`);
 }
 
@@ -715,8 +719,7 @@ function show(reply, prices) {
   if (fund && !income.length) notes.push("Yahoo has no dividends for this fund.");
   else if (fund && points.at(-1).time - income.at(-1).time > 200 * DAY) notes.push(`Yahoo lacks a newer dividend payment, so the dividends stop at ${day(income.at(-1).time)}.`);
   else if (!income.length) notes.push("This page cannot read the reports of this company. A foreign company often files in another format.");
-  else if (reply.kind === "finance") notes.push("Free cash flow and debt mean little for a finance company, because customer money moves through them.");
-  else if (!fund && !cash.length) notes.push("There is no free cash flow figure for this company.");
+  else if (!fund && reply.kind !== "finance" && !cash.length) notes.push("There is no free cash flow figure for this company.");
   const doubt = disputed(reply);
   if (doubt.length) notes.push(`Yahoo gives a different figure for ${doubt.join(" and ")}.`);
   for (const source in reply.errors) {

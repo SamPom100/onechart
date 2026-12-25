@@ -271,20 +271,26 @@ def test_a_fund_follows_the_index_only_one_for_one():
     assert not service.follows(prices(market[:100]), prices(market[:100]))
 
 
-def test_return_on_capital_uses_average_capital_and_skips_a_loss():
+def test_net_debt_is_debt_less_cash_on_the_same_day():
     def day(metric, end, value):
         return make(metric, end, value, span="day", unit="USD"), "single"
 
-    debt = [day("debt", "2023-03-31", 50), day("debt", "2024-03-31", 100)]
-    cash = [day("cash", "2023-03-31", 10), day("cash", "2024-03-31", 20)]
-    equity = [day("equity", "2023-03-31", 60), day("equity", "2024-03-31", 220)]
-    income = [(make("operating_income", value=40, unit="USD"), "single")]
-    [(row, _)] = service.return_on_capital(income, debt, cash, equity)
-    assert (row.metric, row.value) == ("roic", round(40 * 0.79 / 200, 4))
-    loss = [(make("operating_income", value=-40, unit="USD"), "single")]
-    assert service.return_on_capital(loss, debt, cash, equity) == []
-    [(row, _), _] = service.subtract("net_debt", debt[::-1], cash)
+    debt = [day("debt", "2024-03-31", 100), day("debt", "2024-06-30", 90)]
+    [(row, _)] = service.subtract("net_debt", debt, [day("cash", "2024-03-31", 20)])
     assert (row.metric, row.value) == ("net_debt", 80)
+
+
+@pytest.mark.parametrize("listed, ends", [
+    ("2014-06-02", ["2021-09-30", "2022-03-31", "2023-03-31"]),  # an old company keeps all
+    ("2021-07-29", ["2023-03-31"]),                              # a new one starts a year later
+])
+def test_share_history_skips_the_year_after_an_ipo(listed, ends):
+    counts = {date(2021, 9, 30): 600, date(2022, 3, 31): 860, date(2023, 3, 31): 880, date(2023, 6, 30): 0.0009}
+    sources = [(make("shares", day.isoformat(), 1, unit="shares"), "single") for day in counts]
+    prices = [(make("price", day, 10, span="day", unit="USD"), "single") for day in (listed, "2024-06-30")]
+    rows = [row for row, _ in service.share_history(counts, sources, prices)]
+    assert [row.period_end.isoformat() for row in rows] == ends
+    assert (rows[-1].metric, rows[-1].value, rows[-1].unit) == ("share_count", 880, "shares")
 
 
 def test_yahoo_parse():
@@ -350,12 +356,11 @@ def test_core_income_leaves_out_gains_and_pays_interest():
     assert row.value == 79
 
 
-def test_return_on_equity():
-    net = [(make("net_income", value=30, unit="USD"), "single")]
-    equity = [(make("equity", end, value, span="day", unit="USD"), "single")
-              for end, value in [("2023-03-31", 100), ("2024-03-31", 200)]]
-    [(row, _)] = service.return_on_equity(net, equity)
-    assert (row.metric, row.value) == ("roe", 0.2)
+def test_share_history_starts_again_after_a_reverse_split():
+    counts = {date(2023, 12, 31): 646, date(2024, 3, 31): 609, date(2024, 6, 30): 319}
+    sources = [(make("shares", day.isoformat(), 1, unit="shares"), "single") for day in counts]
+    prices = [(make("price", day, 10, span="day", unit="USD"), "single") for day in ("2014-06-02", "2024-06-30")]
+    assert [row.value for row, _ in service.share_history(counts, sources, prices)] == [319]
 
 
 def test_growth_compares_the_same_quarter_of_last_year():

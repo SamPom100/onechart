@@ -134,6 +134,31 @@ def share_counts(shares, net_income=(), eps=()):
     return counts
 
 
+def share_history(counts, sources, prices):
+    """The share count at each period end, as rows.
+
+    Private shares become public ones at an IPO, and the averages mix both for a year. So the
+    count of a company that listed inside the price history starts one year later. A count
+    that is 100 times off the others is in the wrong unit. No company buys back a third of its
+    shares in one quarter, so after a larger fall, from an unlisted reverse split, it starts again.
+    """
+    if not prices or not counts:
+        return []
+    usual = statistics.median(counts.values())
+    first, last = prices[0][0].period_end, prices[-1][0].period_end
+    start = first + timedelta(days=365) if last - first < timedelta(days=3600) else first
+    rows = {row.period_end: row for row, _ in sources}
+    result = []
+    for end, value in sorted(counts.items()):
+        if end < start or not 0.01 < value / usual < 100:
+            continue
+        if result and value < result[-1][0].value * 2 / 3:
+            result = []
+        row = replace(rows[end], metric="share_count", span="quarter", value=round(value), unit="shares")
+        result.append((row, "single"))
+    return result
+
+
 def divide_by_shares(rows, counts):
     return [
         (replace(row, value=row.value / counts[row.period_end], unit=f"{row.unit}/share"), check)
@@ -181,20 +206,6 @@ def index_multiples(ticker, prices, fund, store):
         days = {row.period_end for row, _ in prices}
         found = history + found + [entry for entry in daily if entry[0].period_end in days]
     return [(replace(row, ticker=ticker), check) for row, check in found]
-
-
-def return_on_equity(net_income, equity):
-    """12-month net income divided by the average equity of now and one year ago."""
-    owned = {row.period_end: row.value for row, _ in equity}
-    result = []
-    for row, check in net_income:
-        year_ago = row.period_end - timedelta(days=365)
-        before = next((day for day in owned if abs(day - year_ago) <= SAME_PERIOD), None)
-        if before is None or row.period_end not in owned or min(owned[before], owned[row.period_end]) <= 0:
-            continue
-        value = round(row.value * 2 / (owned[before] + owned[row.period_end]), 4)
-        result.append((replace(row, metric="roe", value=value, unit="ratio"), check))
-    return result
 
 
 def price_multiple(metric, prices, per_share):
@@ -284,27 +295,6 @@ def margin(profit, revenue):
     return result
 
 
-def return_on_capital(income, debt, cash, equity):
-    """12-month operating income after tax, divided by the capital in the business.
-
-    Capital is debt plus equity less cash, as the average of now and one year ago.
-    A loss, or a company with no capital of its own, has no value.
-    """
-    owed, liquid, owned = ({row.period_end: row.value for row, _ in rows} for rows in (debt, cash, equity))
-    capital = {day: owed[day] + owned[day] - liquid[day] for day in owed.keys() & liquid.keys() & owned.keys()}
-    result = []
-    for row, check in income:
-        year_ago = row.period_end - timedelta(days=365)
-        before = next((day for day in capital if abs(day - year_ago) <= SAME_PERIOD), None)
-        if row.value <= 0 or before is None or row.period_end not in capital:
-            continue
-        average = (capital[row.period_end] + capital[before]) / 2
-        if capital[row.period_end] > 0 and capital[before] > 0:
-            value = round(row.value * (1 - TAX) / average, 4)
-            result.append((replace(row, metric="roic", value=value, unit="ratio"), check))
-    return result
-
-
 def is_finance(company, rows):
     """True for a finance company by its SEC industry code, unless it now reports operating income.
 
@@ -336,12 +326,12 @@ def load(ticker, store=None):
             ("debt", "day"), ("cash", "day"), ("equity", "day"), ("dividends", "12m"),
         ]
     )
-    counts = share_counts([entry for entry in picked if entry[0].metric == "shares"], net, eps)
+    shares = [entry for entry in picked if entry[0].metric == "shares"]
+    counts = share_counts(shares, net, eps)
     replies = saved_replies(ticker, "yahoo", store)
     picked += subtract("fcf_after_stock_pay", fcf, stock_pay)
     picked += subtract("net_debt", debt, cash)
-    picked += return_on_capital(income, debt, cash, equity)
-    picked += return_on_equity(net, equity)
+    picked += share_history(counts, net + shares, prices)
     filed_growth = [entry for entry in picked if entry[0].metric == "revenue_growth"]
     known = {row.period_end for row, _ in filed_growth}
     picked += [entry for entry in growth(quarters) if entry[0].period_end not in known]
@@ -355,7 +345,6 @@ def load(ticker, store=None):
     picked += index_multiples(ticker, prices, yahoo.is_fund(replies), store)
     picked += price_multiple("operating_pe", prices, divide_by_shares(core_income(income, interest), counts))
     picked += price_multiple("ps", prices, divide_by_shares(sales, counts))
-    picked += price_multiple("pb", prices, divide_by_shares(equity, counts))
     picked += price_multiple("pd", prices, dividends)
     return {
         "ticker": ticker,
