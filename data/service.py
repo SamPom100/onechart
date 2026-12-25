@@ -237,6 +237,34 @@ def subtract(metric, left, right):
     return result
 
 
+def growth(revenue):
+    """Revenue of each quarter over the same quarter one year ago, less 1.
+
+    It fills the quarters for which no filing gives both values.
+    """
+    totals = {row.period_end: row for row, _ in revenue}
+    result = []
+    for row, check in revenue:
+        year_ago = row.period_end - timedelta(days=365)
+        before = next((totals[day] for day in totals if abs(day - year_ago) <= SAME_PERIOD), None)
+        if before and before.unit == row.unit and before.value > 0:
+            value = round(row.value / before.value - 1, 4)
+            result.append((replace(row, metric="revenue_growth", value=value, unit="ratio"), check))
+    return result
+
+
+def margin(profit, revenue):
+    """The part of each dollar of revenue that stays as profit."""
+    totals = {(row.period_end, row.unit): (row.value, check) for row, check in revenue if row.value > 0}
+    result = []
+    for row, check in profit:
+        if (row.period_end, row.unit) in totals:
+            total, other_check = totals[row.period_end, row.unit]
+            value = round(row.value / total, 4)
+            result.append((replace(row, metric="margin", value=value, unit="ratio"), worse(check, other_check)))
+    return result
+
+
 def return_on_capital(income, debt, cash, equity):
     """12-month operating income after tax, divided by the capital in the business.
 
@@ -281,10 +309,10 @@ def load(ticker, store=None):
     if finance:
         rows = [row for row in rows if row.metric not in ("operating_income", "debt", "cash", "fcf")]
     picked = pick(align(rows))
-    prices, eps, sales, income, interest, net, fcf, stock_pay, debt, cash, equity, dividends = (
+    prices, eps, quarters, sales, income, interest, net, fcf, stock_pay, debt, cash, equity, dividends = (
         [entry for entry in picked if (entry[0].metric, entry[0].span) == wanted]
         for wanted in [
-            ("price", "day"), ("eps", "12m"), ("revenue", "12m"), ("operating_income", "12m"),
+            ("price", "day"), ("eps", "12m"), ("revenue", "quarter"), ("revenue", "12m"), ("operating_income", "12m"),
             ("interest", "12m"), ("net_income", "12m"), ("fcf", "12m"), ("stock_pay", "12m"),
             ("debt", "day"), ("cash", "day"), ("equity", "day"), ("dividends", "12m"),
         ]
@@ -295,6 +323,10 @@ def load(ticker, store=None):
     picked += subtract("net_debt", debt, cash)
     picked += return_on_capital(income, debt, cash, equity)
     picked += return_on_equity(net, equity)
+    filed_growth = {row.period_end for row, _ in picked if row.metric == "revenue_growth"}
+    picked += [entry for entry in growth(quarters) if entry[0].period_end not in filed_growth]
+    picked.sort(key=lambda entry: (entry[0].metric, entry[0].span, entry[0].period_end))
+    picked += margin(income or net, sales)
     if prices:
         start = prices[0][0].period_end
         picked = [entry for entry in picked if entry[0].period_end >= start]

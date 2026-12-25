@@ -173,6 +173,25 @@ def trailing_year(known, end):
     return None
 
 
+def learn(known, group):
+    """Add the values of one filing to what is known.
+
+    A filing that changes an old full year by over 5% describes another company, such as one
+    that spun off a business. Its totals cannot be combined with the totals from before.
+    """
+    new = {(start, end): value for _, start, end, value in group}
+    if any(
+        is_year((end - start).days) and abs(value - known.get((start, end), value)) > 0.05 * abs(value)
+        for (start, end), value in new.items()
+    ):
+        known.clear()
+    known |= new
+
+
+def filed_quarter(known, end):
+    return next((value for (start, day), value in known.items() if day == end and is_quarter((end - start).days)), None)
+
+
 def quarter_from_totals(known, end):
     """This year to date, less the year-to-date total one quarter before."""
     for (start, this_end), value in known.items():
@@ -184,22 +203,30 @@ def quarter_from_totals(known, end):
     return None
 
 
-def quarters_and_years(values):
+def full_years(values):
+    return {(end, value) for _, start, end, value in values if is_year((end - start).days)}
+
+
+def without_mislabeled(values, years):
+    """Some reports label a full-year total as if it were one quarter. Leave those out."""
+    return [
+        (filed, start, end, value) for filed, start, end, value in values
+        if not (value and is_quarter((end - start).days) and (end, value) in years)
+    ]
+
+
+def quarters_and_years(values, years=frozenset()):
     """Return ({period end: quarter value}, {period end: 12-month value}).
 
     Each value is what the company first reported for that period, not a later
     restatement. That is what a buyer knew, and it never mixes the two versions.
+    `years` has the full-year totals of other labels.
     """
-    # Some reports label a full-year total as if it were one quarter.
-    full_years = {(end, value) for _, start, end, value in values if is_year((end - start).days)}
-    values = [
-        (filed, start, end, value) for filed, start, end, value in values
-        if not (value and is_quarter((end - start).days) and (end, value) in full_years)
-    ]
+    values = without_mislabeled(values, full_years(values) | years)
     quarters, trailing, known = {}, {}, {}
     for filed, group in itertools.groupby(values, key=lambda value: value[0]):
         group = list(group)
-        known |= {(start, end): value for _, start, end, value in group}
+        learn(known, group)
         for _, start, end, value in group:
             days = (end - start).days
             if is_quarter(days):
@@ -234,13 +261,41 @@ def join_labels(by_label, better):
 def measure(facts, labels, unit="USD", splits=()):
     """Return (quarters, 12-month values) for one measure across its labels."""
     by_label = [facts.get(label, {}).get("units", {}).get(unit, []) for label in reversed(labels)]
+    years = {year for rows in by_label for year in full_years(filed_values(rows, splits))}
     quarters, trailing = {}, {}
     # The joined rows go first, so they only fill gaps where a label changed.
     for rows in [join_labels(by_label, lambda new, old: True), *by_label]:
-        found = quarters_and_years(filed_values(rows, splits))
+        found = quarters_and_years(filed_values(rows, splits), years)
         quarters.update(found[0])
         trailing.update(found[1])
     return quarters, trailing
+
+
+def measure_growth(facts, labels, quarters):
+    """Return {quarter end: growth over the same quarter one year before}.
+
+    Both quarters come from one filing. After a company sells or spins off a business, it
+    restates last year, so the value that it filed one year ago is not comparable.
+    """
+    by_label = [facts.get(label, {}).get("units", {}).get("USD", []) for label in labels]
+    joined = join_labels(reversed(by_label), lambda new, old: True)
+    lists = [filed_values(rows, ()) for rows in [*by_label, joined]]
+    years = {year for values in lists for year in full_years(values)}
+    growth = {}
+    for values in lists:
+        known = {}
+        for _, group in itertools.groupby(without_mislabeled(values, years), key=lambda value: value[0]):
+            group = list(group)
+            learn(known, group)
+            for end in {end for _, _, end, _ in group} - growth.keys():
+                year_ago = next((day for _, day in known if abs((end - day).days - 365) <= 16), None)
+                # Compare two filed quarters, or two that are both the difference of totals.
+                for find in (filed_quarter, quarter_from_totals):
+                    now, before = find(known, end), year_ago and find(known, year_ago)
+                    if now is not None and now == quarters.get(end) and before and before > 0:
+                        growth[end] = now / before - 1
+                        break
+    return growth
 
 
 def measure_capex(facts):
@@ -392,7 +447,9 @@ def parse(ticker, replies):
         known = min(filed.get(end, date.max), end + LATEST_FILING)
         return Row(ticker, metric, span, end, known, round(value, 6), unit, "sec")
 
-    rows = [
+    growth = measure_growth(facts, REVENUE, revenue[0])
+    rows = [make("revenue_growth", "quarter", end, value, "ratio") for end, value in growth.items()]
+    rows += [
         make(metric, "day", day, value, "USD")
         for metric, values in balances(facts).items()
         for day, value in values.items()

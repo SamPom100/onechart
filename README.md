@@ -5,14 +5,16 @@ Two charts for one stock, for the last 5 years:
 - **Price.** The gray band is the usual price range: the middle half of the P/E values from these 5 years, multiplied by the earnings per share at each date. The color shows the P/E: green when it is low for this company, red when it is high. A company with little or no profit uses price to revenue.
 - **Revenue, operating profit, and cash kept** in dollars, for each 12 months. Cash kept is free cash flow less the stock that the company paid its staff. Red means that the company burned cash.
 
-Two numbers with their 5-year trends are below the charts:
+Four numbers are below the charts, each with up to 9 years of history and its value 3, 6, and 9 years ago:
 
+- **Revenue growth** compares the newest quarter with the same quarter one year ago. The open dot is what analysts expect for the next 12 months. It needs at least 5 analysts.
+- **Profit per $1** is the part of each dollar of revenue that stays as operating profit in 12 months.
 - **Net debt** is debt less cash and short-term investments, without leases. It is red above 3 years of operating profit.
 - **Return on capital** is operating profit after a flat 21% tax, divided by debt plus equity less cash. It is red below 10%.
 
 Some tickers show other figures:
 
-- **Finance companies:** net profit, return on equity, and price to book. Customer money moves through their cash and debt, so those figures mean little.
+- **Finance companies:** net profit, return on equity, and price to book in place of debt and return on capital. Customer money moves through their cash and debt, so those figures mean little.
 - **Funds that follow the S&P 500:** the P/E of the index, dividends for one share, dividend yield, largest holdings, and cost.
 - **Other funds:** the same, but with no usual range, because there is no free P/E history. Dividends are not used as a price test: they gave a different answer from the P/E for the S&P 500.
 
@@ -29,7 +31,7 @@ The band compares a stock only with its own past. It does not show what the stoc
 
 Open http://localhost:5090 and type a ticker. You need [uv](https://docs.astral.sh/uv/).
 
-The line has one point for each week. Move the pointer over it to read a week. The arrow keys also work, and Shift moves 13 weeks.
+The line has one point for each week. Move the pointer over it to read a week. The numbers below the charts follow it. The arrow keys also work, and Shift moves 13 weeks.
 
 ## Data layer
 
@@ -45,7 +47,7 @@ One row looks like this (`data/model.py`):
 
 | Field | Meaning |
 |---|---|
-| `metric` | From a provider: `price`, `revenue`, `operating_income`, `fcf`, `stock_pay`, `interest`, `net_income`, `eps`, `shares`, `debt`, `cash`, `equity`, `dividends`, `fee`, `top_10`, `index_earnings`. Calculated: `pe`, `operating_pe`, `ps`, `pb`, `pd`, `fcf_after_stock_pay`, `net_debt`, `roic`, `roe` |
+| `metric` | From a provider: `price`, `revenue`, `revenue_growth`, `operating_income`, `fcf`, `stock_pay`, `interest`, `net_income`, `eps`, `shares`, `debt`, `cash`, `equity`, `dividends`, `fee`, `top_10`, `expected_growth`. Calculated: `pe`, `operating_pe`, `ps`, `pb`, `pd`, `fcf_after_stock_pay`, `net_debt`, `margin`, `roic`, `roe` |
 | `span` | `day`, `quarter`, or `12m` |
 | `period_end` | Last day of the period |
 | `known_on` | Day that the value became public |
@@ -64,6 +66,8 @@ One row looks like this (`data/model.py`):
 - `dividends` has no value for a year with a missing payment.
 - `debt`, `cash`, and `equity` have the span `day`. `cash` includes short-term investments. `debt` leaves out leases.
 - Finance companies have no `debt`, `cash`, or `fcf`.
+- `revenue_growth` compares two quarters from the same filing. After a spin-off, the company restates last year, so its older filings are not comparable.
+- `expected_growth` mixes the estimates for this company year and the next one, by the part of this year that is left. Only the newest one is saved.
 - A missing value has no row.
 
 ### Add a provider

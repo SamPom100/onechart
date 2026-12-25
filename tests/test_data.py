@@ -6,7 +6,7 @@ import pytest
 from data import calls, service
 from data.calls import Calls
 from data.model import Row
-from data.providers import sec, shiller, yahoo, yahoo_reports
+from data.providers import sec, shiller, yahoo, yahoo_estimates, yahoo_reports
 from data.store import Store
 
 
@@ -112,6 +112,34 @@ def test_sec_ignores_a_full_year_total_labeled_as_a_quarter():
     wrong = filed("2023-10-01", "2023-12-31", 100, "2024-02-01", "10-K")
     rows = parse(label("Revenues", [*YEAR_TO_DATE, wrong]))
     assert rows["revenue", "quarter", "2023-12-31"].value == 40
+
+
+def test_sec_finds_a_mislabeled_full_year_under_another_label():
+    wrong = filed("2023-10-01", "2023-12-31", 100, "2024-02-01", "10-K")
+    facts = label("Revenues", [wrong]) | label("RevenueFromContractWithCustomerExcludingAssessedTax", YEAR_TO_DATE)
+    assert parse(facts)["revenue", "quarter", "2023-12-31"].value == 40
+
+
+def test_sec_growth_uses_the_two_quarters_of_one_filing():
+    # The company spun off half of itself, so the new filing restates last year from 10 to 5.
+    restated = filed("2023-01-01", "2023-03-31", 5, "2024-05-01")
+    rows = parse(label("Revenues", [*YEAR_TO_DATE, restated]))
+    assert rows["revenue_growth", "quarter", "2024-03-31"].value == 2
+    assert rows["revenue", "quarter", "2023-03-31"].value == 10
+
+
+def test_sec_does_not_mix_totals_from_before_and_after_a_spin_off():
+    # The annual report covers the smaller company. The nine months still include the old one.
+    year = [filed("2024-01-01", "2024-09-30", 90, "2024-11-01"), filed("2024-01-01", "2024-12-31", 100, "2025-02-01", "10-K"),
+            filed("2023-01-01", "2023-12-31", 50, "2025-02-01", "10-K")]
+    rows = parse(label("Revenues", [*YEAR_TO_DATE, *year]))
+    assert rows["revenue", "12m", "2024-12-31"].value == 100
+    assert ("revenue", "quarter", "2024-12-31") not in rows
+
+
+def test_sec_growth_of_the_last_quarter_comes_from_totals():
+    year = [filed("2024-01-01", "2024-09-30", 90, "2024-11-01"), filed("2024-01-01", "2024-12-31", 150, "2025-02-01", "10-K")]
+    assert parse(label("Revenues", [*YEAR_TO_DATE, *year]))["revenue_growth", "quarter", "2024-12-31"].value == 0.5
 
 
 def test_sec_uses_the_larger_equipment_label():
@@ -328,6 +356,43 @@ def test_return_on_equity():
               for end, value in [("2023-03-31", 100), ("2024-03-31", 200)]]
     [(row, _)] = service.return_on_equity(net, equity)
     assert (row.metric, row.value) == ("roe", 0.2)
+
+
+def test_growth_compares_the_same_quarter_of_last_year():
+    revenue = [(make("revenue", end, value, span="quarter", unit="USD"), "agree") for end, value in [
+        ("2023-04-02", 100), ("2023-06-30", 50), ("2024-03-31", 120), ("2024-06-30", 40)]]
+    assert [(row.metric, row.span, row.value) for row, _ in service.growth(revenue)] == [
+        ("revenue_growth", "quarter", 0.2), ("revenue_growth", "quarter", -0.2)]
+
+
+def test_margin_is_profit_on_each_dollar_and_can_be_negative():
+    revenue = [(make("revenue", end, 200, unit="USD"), "agree") for end in ("2023-12-31", "2024-12-31")]
+    profit = [(make("operating_income", end, value, unit="USD"), "single")
+              for end, value in [("2023-12-31", -20), ("2024-12-31", 60), ("2025-12-31", 80)]]
+    assert [(row.value, check) for row, check in service.margin(profit, revenue)] == [(-0.1, "single"), (0.3, "single")]
+
+
+def estimates(day="2026-07-02", analysts=20):
+    years = {"0y": {"avg": 120, "yearAgoRevenue": 100, "numberOfAnalysts": 20},
+             "+1y": {"avg": 180, "yearAgoRevenue": 120, "numberOfAnalysts": analysts}}
+    year_end = int(datetime(2026, 12, 31, tzinfo=timezone.utc).timestamp())
+    return {"revenue": {"day": day, "year_end": year_end, "years": years}}
+
+
+@pytest.mark.parametrize("day, growth", [
+    ("2025-12-31", 0.2),   # all of the current company year is left
+    ("2027-01-20", 0.5),   # the year is over, but its report is not out
+    ("2026-07-02", 0.364),  # half of each
+])
+def test_expected_growth_covers_the_next_12_months(day, growth):
+    [row] = yahoo_estimates.parse("TEST", estimates(day))
+    assert (row.metric, row.value) == ("expected_growth", growth)
+
+
+def test_expected_growth_needs_enough_analysts():
+    assert yahoo_estimates.parse("TEST", estimates(analysts=2)) == []
+    assert yahoo_estimates.parse("TEST", {}) == []
+    assert yahoo_estimates.parse("TEST", {"revenue": {"day": "2026-07-02", "year_end": 1, "years": {}}}) == []
 
 
 def test_fund_dividends_count_each_payment_once():

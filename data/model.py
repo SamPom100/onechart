@@ -5,10 +5,11 @@ from dataclasses import asdict, dataclass
 from datetime import date
 
 METRICS = {
-    "price", "revenue", "operating_income", "interest", "net_income", "fcf", "stock_pay",
+    "price", "revenue", "revenue_growth", "operating_income", "interest", "net_income", "fcf", "stock_pay",
     "eps", "shares", "debt", "cash", "equity",
-    "dividends", "fee", "top_10",
+    "dividends", "fee", "top_10", "expected_growth",
     "pe", "operating_pe", "ps", "pb", "pd", "fcf_after_stock_pay", "net_debt", "roic", "roe",
+    "margin",
 }
 SPANS = {"day", "quarter", "12m"}
 
