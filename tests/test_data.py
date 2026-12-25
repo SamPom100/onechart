@@ -365,6 +365,16 @@ def test_growth_compares_the_same_quarter_of_last_year():
         ("revenue_growth", "quarter", 0.2), ("revenue_growth", "quarter", -0.2)]
 
 
+def test_a_restated_quarter_marks_a_changed_company():
+    revenue = [(make("revenue", end, value, span="quarter", unit="USD"), "agree") for end, value in [
+        ("2023-03-31", 100), ("2023-06-30", 100), ("2024-03-31", 60), ("2024-06-30", 105)]]
+    # The first filing says that last year was 50, not 100. The second one says 100.
+    growth = [(make("revenue_growth", end, value, span="quarter", unit="ratio"), "single")
+              for end, value in [("2024-03-31", 0.2), ("2024-06-30", 0.05)]]
+    [(row, _)] = service.restatements(revenue, growth)
+    assert (row.metric, row.period_end, row.value) == ("restated", date(2024, 3, 31), -0.5)
+
+
 def test_margin_is_profit_on_each_dollar_and_can_be_negative():
     revenue = [(make("revenue", end, 200, unit="USD"), "agree") for end in ("2023-12-31", "2024-12-31")]
     profit = [(make("operating_income", end, value, unit="USD"), "single")
@@ -408,9 +418,11 @@ def test_fund_dividends_skip_a_year_with_a_missing_payment():
 
 
 def test_shiller_keeps_only_quarter_ends():
-    table = "Date,SP500,Earnings\n2024-03-01,5000,200\n2024-04-01,5000,210\n2024-06-01,5000,\n"
-    [row] = shiller.parse(shiller.INDEX, {"table": table})
+    table = "Date,SP500,Earnings\n2024-03-01,5000,200\n2024-04-01,5000,210\n2024-06-01,6000,\n"
+    [row, market] = shiller.parse(shiller.INDEX, {"table": table})
     assert (row.metric, row.value, row.period_end) == ("eps", 200, date(2024, 3, 31))
+    # The earnings of March are public on May 30, so only June has a P/E.
+    assert (market.metric, market.value, market.period_end) == ("market_pe", 30, date(2024, 6, 1))
     assert shiller.parse("TEST", {}) == []
 
 

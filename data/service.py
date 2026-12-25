@@ -168,18 +168,19 @@ def follows(prices, index_prices):
     return statistics.correlation(fund, market) >= 0.99 and 0.95 <= slope <= 1.05
 
 
-def index_multiple(ticker, prices, store):
-    """The P/E of the S&P 500 on each day, for a fund that follows it."""
+def index_multiples(ticker, prices, fund, store):
+    """The P/E of the S&P 500 today. A fund that follows it also gets each day and the long history."""
     refresh(shiller.INDEX, store)
     index = pick(store.load_rows(shiller.INDEX))
-    index_prices, eps = ([entry for entry in index if entry[0].metric == metric] for metric in ("price", "eps"))
-    if not follows(prices, index_prices):
-        return []
-    days = {row.period_end for row, _ in prices}
-    return [
-        (replace(row, ticker=ticker), check)
-        for row, check in price_multiple("pe", index_prices, eps) if row.period_end in days
-    ]
+    index_prices, eps, history = (
+        [entry for entry in index if entry[0].metric == metric] for metric in ("price", "eps", "market_pe")
+    )
+    daily = price_multiple("pe", index_prices, eps)
+    found = [(replace(row, metric="market_pe"), check) for row, check in daily[-1:]]
+    if fund and follows(prices, index_prices):
+        days = {row.period_end for row, _ in prices}
+        found = history + found + [entry for entry in daily if entry[0].period_end in days]
+    return [(replace(row, ticker=ticker), check) for row, check in found]
 
 
 def return_on_equity(net_income, equity):
@@ -253,6 +254,24 @@ def growth(revenue):
     return result
 
 
+def restatements(revenue, filed_growth):
+    """How much a filing changed the revenue of the same quarter one year ago, when that is over 10%.
+
+    A change of this size means that the company sold or spun off a business.
+    """
+    totals = {row.period_end: row.value for row, _ in revenue}
+    result = []
+    for row, check in filed_growth:
+        year_ago = row.period_end - timedelta(days=365)
+        before = next((totals[day] for day in totals if abs(day - year_ago) <= SAME_PERIOD), 0)
+        if before <= 0 or row.period_end not in totals or row.value <= -1:
+            continue
+        change = totals[row.period_end] / (1 + row.value) / before - 1
+        if abs(change) > 0.1:
+            result.append((replace(row, metric="restated", value=round(change, 4)), check))
+    return result
+
+
 def margin(profit, revenue):
     """The part of each dollar of revenue that stays as profit."""
     totals = {(row.period_end, row.unit): (row.value, check) for row, check in revenue if row.value > 0}
@@ -323,16 +342,17 @@ def load(ticker, store=None):
     picked += subtract("net_debt", debt, cash)
     picked += return_on_capital(income, debt, cash, equity)
     picked += return_on_equity(net, equity)
-    filed_growth = {row.period_end for row, _ in picked if row.metric == "revenue_growth"}
-    picked += [entry for entry in growth(quarters) if entry[0].period_end not in filed_growth]
+    filed_growth = [entry for entry in picked if entry[0].metric == "revenue_growth"]
+    known = {row.period_end for row, _ in filed_growth}
+    picked += [entry for entry in growth(quarters) if entry[0].period_end not in known]
+    picked += restatements(quarters, filed_growth)
     picked.sort(key=lambda entry: (entry[0].metric, entry[0].span, entry[0].period_end))
     picked += margin(income or net, sales)
     if prices:
         start = prices[0][0].period_end
         picked = [entry for entry in picked if entry[0].period_end >= start]
     picked += price_multiple("pe", prices, eps)
-    if yahoo.is_fund(replies):
-        picked += index_multiple(ticker, prices, store)
+    picked += index_multiples(ticker, prices, yahoo.is_fund(replies), store)
     picked += price_multiple("operating_pe", prices, divide_by_shares(core_income(income, interest), counts))
     picked += price_multiple("ps", prices, divide_by_shares(sales, counts))
     picked += price_multiple("pb", prices, divide_by_shares(equity, counts))

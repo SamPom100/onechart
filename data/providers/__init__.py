@@ -41,4 +41,5 @@ ORDER = {
     "fee": ["yahoo"],
     "top_10": ["yahoo"],
     "expected_growth": ["yahoo_estimates"],
+    "market_pe": ["shiller"],
 }

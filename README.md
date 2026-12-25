@@ -2,28 +2,34 @@
 
 Two charts for one stock, for the last 5 years:
 
-- **Price.** The gray band is the usual price range: the middle half of the P/E values from these 5 years, multiplied by the earnings per share at each date. The color shows the P/E: green when it is low for this company, red when it is high. A company with little or no profit uses price to revenue.
+- **Price.** The gray band is the usual price range: the middle half of the P/E values from these 5 years, multiplied by the earnings per share at each date. The color shows the P/E: green when it is low for this company, red when it is high.
 - **Revenue, operating profit, and cash kept** in dollars, for each 12 months. Cash kept is free cash flow less the stock that the company paid its staff. Red means that the company burned cash.
+
+The title says if the price is high or low **against the past of the same company**. It does not say what the stock is worth, and in a test of an earlier version on 95 large companies it did not predict the next 12 months. These rules keep it honest:
+
+- **Multiple:** P/E on operating profit. If that has gaps or swings too much, the filed P/E. If that does too, price to revenue.
+- **Edge:** a label starts 5% outside the usual range and ends at the edge of the range, so it does not change each week.
+- **Profit check:** when today's profit per $1 changes the P/E by 15% or more against its 5-year middle, the page shows the P/E at that middle. "If its profit lasts" means that the label is different there.
+- **Market:** the P/E of the S&P 500 is next to the P/E of the company. The index uses filed earnings, and the company uses operating profit, so a small difference means nothing.
+- **No label** when the data covers less than 95% of the weeks or less than a year, or for 4 quarters after a filing restates the revenue of last year by more than 10%. That is a sign of a spin-off or a sale. An acquisition does not show.
 
 Four numbers are below the charts, each with up to 9 years of history and its value 3, 6, and 9 years ago:
 
 - **Revenue growth** compares the newest quarter with the same quarter one year ago. The open dot is what analysts expect for the next 12 months. It needs at least 5 analysts.
 - **Profit per $1** is the part of each dollar of revenue that stays as operating profit in 12 months.
-- **Net debt** is debt less cash and short-term investments, without leases. It is red above 3 years of operating profit.
+- **Debt minus cash** is debt less cash and short-term investments, without leases. It is red above 3 years of operating profit.
 - **Return on capital** is operating profit after a flat 21% tax, divided by debt plus equity less cash. It is red below 10%.
 
 Some tickers show other figures:
 
 - **Finance companies:** net profit, return on equity, and price to book in place of debt and return on capital. Customer money moves through their cash and debt, so those figures mean little.
-- **Funds that follow the S&P 500:** the P/E of the index, dividends for one share, dividend yield, largest holdings, and cost.
+- **Funds that follow the S&P 500:** the P/E of the index against its range since 1990, dividends for one share, dividend yield, largest holdings, and cost.
 - **Other funds:** the same, but with no usual range, because there is no free P/E history. Dividends are not used as a price test: they gave a different answer from the P/E for the S&P 500.
 
 No ticker has a rule of its own. The data decides:
 
 - A finance company has an SEC industry code from 6000 to 6499 and files no current operating income.
 - A fund follows the S&P 500 when its daily moves have a correlation of at least 0.99 with the index and a slope from 0.95 to 1.05.
-
-The band compares a stock only with its own past. It does not show what the stock is worth.
 
 ```bash
 ./run.sh
@@ -47,7 +53,7 @@ One row looks like this (`data/model.py`):
 
 | Field | Meaning |
 |---|---|
-| `metric` | From a provider: `price`, `revenue`, `revenue_growth`, `operating_income`, `fcf`, `stock_pay`, `interest`, `net_income`, `eps`, `shares`, `debt`, `cash`, `equity`, `dividends`, `fee`, `top_10`, `expected_growth`. Calculated: `pe`, `operating_pe`, `ps`, `pb`, `pd`, `fcf_after_stock_pay`, `net_debt`, `margin`, `roic`, `roe` |
+| `metric` | From a provider: `price`, `revenue`, `revenue_growth`, `operating_income`, `fcf`, `stock_pay`, `interest`, `net_income`, `eps`, `shares`, `debt`, `cash`, `equity`, `dividends`, `fee`, `top_10`, `expected_growth`, `market_pe`. Calculated: `pe`, `operating_pe`, `ps`, `pb`, `pd`, `fcf_after_stock_pay`, `net_debt`, `margin`, `restated`, `roic`, `roe` |
 | `span` | `day`, `quarter`, or `12m` |
 | `period_end` | Last day of the period |
 | `known_on` | Day that the value became public |
@@ -67,6 +73,8 @@ One row looks like this (`data/model.py`):
 - `debt`, `cash`, and `equity` have the span `day`. `cash` includes short-term investments. `debt` leaves out leases.
 - Finance companies have no `debt`, `cash`, or `fcf`.
 - `revenue_growth` compares two quarters from the same filing. After a spin-off, the company restates last year, so its older filings are not comparable.
+- `restated` is how much a filing changed the revenue of the same quarter one year ago. It has a row only above 10%.
+- `market_pe` is the P/E of the S&P 500. A fund that follows the index has a row for each month since 1950. Others have only the newest one.
 - `expected_growth` mixes the estimates for this company year and the next one, by the part of this year that is left. Only the newest one is saved.
 - A missing value has no row.
 

@@ -82,7 +82,7 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
   form { width: 120px; align-self: flex-start; }
   #price-panel { flex-grow: 1.2; }
   .facts { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
-  #money-text, #price-text span:first-child { display: none; }
+  #money-text, .explain { display: none; }
   .plot text { font-size: 12px; }
   .plot .value { font-size: 15px; }
   .facts small { font-size: 12px; }
@@ -129,6 +129,7 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
 const YEARS = 5;
 const HISTORY = 9; // years in the small lines. The data has 10, and growth needs one more.
 const DAY = 864e5;
+const INDEX_START = Date.UTC(1990, 0, 1); // a fund that follows the index is compared with the time since then
 const STEPS = 5;
 const $ = id => document.getElementById(id);
 const chart = $("chart"), money = $("money");
@@ -139,7 +140,7 @@ let income = [], profit = [], cash = []; // [{time, value}], 12-month totals, ol
 let incomeName = "", profitName = "";
 let cashName = "";   // cash is after stock pay when the company reports stock pay
 let facts = [];      // [{name, color, rows, format, limit, next}] or [{name, value, color, note}], the numbers below the charts
-let multiple = null; // {name, low, high, note}: the multiple that colors the line, and its usual range
+let multiple = null; // {name, metric, values, start, sorted, low, middle, high}: the multiple that colors the line, and its usual range
 let currency = "USD";
 let view = null;     // the scales and the marks that follow the pointer
 let selected = null; // the index of the week under the pointer
@@ -185,28 +186,69 @@ function weekly(rows, years = YEARS) {
   return recent.filter((row, i) => i === 0 || i === recent.length - 1 || week(row) !== week(recent[i + 1]));
 }
 
-// P/E on operating profit. Then the filed P/E for a bank or an index fund. When profits are
-// missing or near zero for part of the time, price to revenue.
+// The multiple that colors the line, and its usual range. The first one with full and steady data wins:
+// P/E on operating profit, then the filed P/E, then price to revenue for a company with no steady profit.
 function chooseMultiple(reply, prices) {
-  const at = (sorted, share) => sorted[Math.floor(share * (sorted.length - 1))];
+  // A company that listed in these years has no reports in its first weeks. So count from the first one.
+  const young = prices.at(-1).time - prices[0].time < (YEARS - 0.1) * 365 * DAY;
   const read = (metric, name) => {
     const byDay = new Map(rowsOf(reply, metric, "day").map(row => [row.time, row.value]));
     const values = prices.map(point => byDay.get(point.time) ?? null);
-    const sorted = values.filter(value => value !== null).sort((a, b) => a - b);
-    return { name, metric, values, sorted, covered: sorted.length / prices.length, low: at(sorted, 0.25), high: at(sorted, 0.75) };
+    return { name, metric, values, ...spread(values.filter(value => value !== null)) };
   };
   const filed = read("pe", "P/E"), operating = read("operating_pe", "P/E"), sales = read("ps", "Price to revenue");
-  const hasOperating = rowsOf(reply, "operating_income", "12m").length > 0;
-  const earnings = hasOperating ? operating : filed;
-  const steady = earnings.covered >= 0.95 && at(earnings.sorted, 0.9) < 6 * at(earnings.sorted, 0.1);
-  if (steady || earnings.covered > sales.covered) {
-    const now = earnings.values.at(-1), other = filed.values.at(-1);
-    earnings.note = fund ? "It uses the earnings of the S&P 500, which this fund follows."
-      : !hasOperating || !now || !other || Math.abs(now / other - 1) < 0.15 ? ""
-      : `With gains and losses outside the business, it is ${ratio(other)}.`;
-    return earnings;
-  }
-  return sales.covered ? { ...sales, note: "" } : null;
+  const start = young ? Math.max(0, sales.values.findIndex(value => value !== null)) : 0;
+  const full = one => {
+    const weeks = prices.length - start;
+    return weeks >= 52 && one.sorted.length >= 0.95 * weeks && one.values.at(-1) !== null;
+  };
+  const steady = one => full(one) && at(one.sorted, 0.9) < 6 * at(one.sorted, 0.1);
+  const own = steady(operating) ? operating : steady(filed) ? filed : full(sales) ? sales : null;
+  if (!own) return null;
+  if (!fund) return { ...own, start };
+  // An index fund has a longer past than 5 years: the P/E of the index in each month.
+  const long = rowsOf(reply, "market_pe", "day").filter(row => row.time >= INDEX_START).map(row => row.value);
+  return { ...own, start, ...spread(long) };
+}
+
+const at = (sorted, share) => sorted[Math.floor(share * (sorted.length - 1))];
+
+function spread(values) {
+  const sorted = values.sort((a, b) => a - b);
+  return { sorted, low: at(sorted, 0.25), middle: at(sorted, 0.5), high: at(sorted, 0.75) };
+}
+
+// −1 for cheap, 0 for usual, 1 for expensive. A label starts 5% outside the range and ends at its
+// edge, so a small move does not change it each week.
+function judge(values, { low, high }) {
+  return values.filter(value => value !== null).reduce((label, value) =>
+    value < low * 0.95 ? -1 : value > high * 1.05 ? 1
+      : (label < 0 && value < low) || (label > 0 && value > high) ? label : 0, 0);
+}
+
+// The day when the company became another one. Until 4 quarters have passed, its 12-month totals mix
+// the old and the new company.
+function newCompany(reply) {
+  const changed = rowsOf(reply, "restated", "quarter");
+  const first = changed.findLast((row, i) => i === 0 || row.time - changed[i - 1].time > 300 * DAY);
+  return first && income.length && income.at(-1).time < first.time + 260 * DAY ? first : null;
+}
+
+// What the P/E is now, and what it is when the profit on each dollar goes back to its middle.
+function profitCheck(reply) {
+  const latest = metric => rowsOf(reply, metric, metric.endsWith("pe") ? "day" : "12m").at(-1);
+  const today = metric => latest(metric)?.time === points.at(-1).time ? latest(metric).value : null;
+  const operating = profitName === "Operating profit";
+  const now = multiple?.name === "P/E" ? multiple.values.at(-1) : operating ? today("operating_pe") : today("pe");
+  const margins = rowsOf(reply, "margin", "12m").filter(row => row.time >= points[0].time);
+  const last = margins.at(-1), sales = income.at(-1);
+  if (now === null || !last || last.time !== sales.time || margins[0].time > points[0].time + 200 * DAY) return { now };
+  if (operating && multiple?.metric === "pe") return { now };
+  const { middle } = spread(margins.map(row => row.value)), paid = latest("interest");
+  const interest = operating && paid && last.time - paid.time < 380 * DAY ? Math.abs(paid.value) : 0;
+  const earned = last.value * sales.value - interest, normal = middle * sales.value - interest;
+  if (earned <= 0 || normal <= 0) return { now };
+  return { now, margin: last.value, middle, normal: now * earned / normal };
 }
 
 // The 12-month totals on the page, and the one before it so that the line starts at the left edge.
@@ -396,10 +438,21 @@ const percent = value => `${whole(value)}%`;
 const cents = value => `${whole(value)}¢`;
 const billions = value => big(Math.abs(value) >= 1e9 && Math.abs(value) < 999.5e9 ? Math.round(value / 1e9) * 1e9 : value).replace(".0", "");
 
+// What each number means, for the pointer.
+const HINTS = {
+  "Revenue growth": "The newest quarter against the same quarter one year ago. The open dot is what analysts expect for the next 12 months.",
+  "Profit per $1": "What the company keeps of each $1 of revenue, in the last 12 months.",
+  "Debt minus cash": "Borrowed money less cash, without leases. It is red when it is over 3 years of operating profit.",
+  "Cash minus debt": "Cash less borrowed money, without leases.",
+  "Return on capital": "The yearly operating profit after tax on each $100 that owners and lenders put in. It is red below 10%.",
+  "Return on equity": "The yearly net profit on each $100 of the owners' money. It is red below 10%.",
+  "Price to book": "What you pay for each $1 of the owners' money.",
+};
+
 // Revenue growth of the newest quarter, with what analysts expect, and the profit on each dollar.
 function trendFacts(reply, newest) {
   const growth = rowsOf(reply, "revenue_growth", "quarter"), margin = rowsOf(reply, "margin", "12m");
-  const color = value => value < 0 ? "var(--burn)" : "var(--revenue)";
+  const color = value => Math.round(value * 100) < 0 ? "var(--burn)" : "var(--revenue)";
   const found = [];
   if (newest(growth) !== null) {
     found.push({
@@ -452,13 +505,13 @@ function chooseFacts(reply) {
   if (!debt.length && !returns.length) return [...trends, ...bankFacts(reply)];
   const owed = newest(debt), earned = profitName === "Operating profit" ? newest(profit) : null, rate = newest(returns);
 
-  let first = { name: "Net debt", value: "Unknown", color: none, note: "Its filings do not give a full debt figure" };
+  let first = { name: "Debt minus cash", value: "Unknown", color: none, note: "Its filings do not give a full debt figure" };
   if (owed !== null && owed <= 0) {
     // The line goes up when the cash grows.
-    first = { name: "Net cash", color: good, rows: debt.map(row => ({ ...row, value: -row.value })), limit: 0, format: big, short: billions };
+    first = { name: "Cash minus debt", color: good, rows: debt.map(row => ({ ...row, value: -row.value })), limit: 0, format: big, short: billions };
   } else if (owed !== null) {
     const heavy = earned !== null && owed > 3 * earned;
-    first = { name: "Net debt", color: heavy ? bad : plain, rows: debt, limit: 0, format: big, short: billions };
+    first = { name: "Debt minus cash", color: heavy ? bad : plain, rows: debt, limit: 0, format: big, short: billions };
   }
 
   let second = { name: "Return on capital", value: "Unknown", color: none, note: "Its filings do not give enough figures" };
@@ -477,7 +530,7 @@ function chooseFacts(reply) {
 function drawFacts() {
   $("facts").hidden = !facts.length;
   $("facts").replaceChildren(...facts.map(({ name, color, value, rows, format, note = "" }) => {
-    const cell = document.createElement("div");
+    const cell = Object.assign(document.createElement("div"), { title: HINTS[name] ?? "" });
     cell.append(
       Object.assign(document.createElement("h2"), { textContent: name }),
       Object.assign(document.createElement("strong"), { textContent: value ?? format(rows.at(-1).value), style: `color: ${color}` }),
@@ -551,40 +604,69 @@ function readFacts(time) {
 
 // The newest figures on the page that the second source does not confirm.
 function disputed(reply) {
-  const names = { revenue: "revenue", operating_income: "operating profit", fcf: "free cash flow", net_debt: "net debt" };
+  const names = { revenue: "revenue", operating_income: "operating profit", fcf: "free cash flow", net_debt: "debt minus cash" };
   return Object.keys(names).filter(metric => {
     const newest = reply.rows.filter(row => row.metric === metric && row.span !== "quarter").at(-1);
     return newest?.check === "disagree";
   }).map(metric => names[metric]);
 }
 
-function titles(company, ticker, usualCash) {
-  const name = fund ? ticker
-    : company.replace(/[,.]? (Inc|Incorporated|Corporation|Corp|Company|Holdings|Platforms|plc|Ltd|Limited)\b.*$/i, "").replace(/\.com$/, "");
-  const now = points.at(-1).multiple;
-  $("price-title").textContent = !multiple ? (fund ? "Price" : "")
-    : now === null ? `No ${multiple.name} today for ${name}`
-    : now < multiple.low ? `Cheaper than usual for ${name}`
-    : now > multiple.high ? `More expensive than usual for ${name}`
-    : `Usual price for ${name}`;
-  const growth = facts.find(fact => fact.name === "Revenue growth");
-  if (growth) {
-    const expected = growth.next === undefined ? "" : `, with ${percent(growth.next)} expected`;
-    $("price-title").append(Object.assign(document.createElement("span"), { textContent: ` Revenue growth is ${percent(growth.rows.at(-1).value)}${expected}.` }));
+// Is the price high or low for this company, and can the page say so?
+function verdict(reply) {
+  const { now, margin, middle, normal } = profitCheck(reply), market = rowsOf(reply, "market_pe", "day").at(-1)?.value;
+  const changed = newCompany(reply), part = text => Object.assign(document.createElement("span"), { textContent: ` ${text}` });
+  const title = $("price-title"), text = $("price-text");
+  text.replaceChildren();
+  if (changed) {
+    title.textContent = "No comparison with its own past";
+    text.textContent = `It cut last year's revenue by ${percent(-changed.value)} in its reports, as after a spin-off. For 4 quarters, its totals mix the old and the new company.`;
+    if (changed.value > 0) text.textContent = "It restated last year's revenue, so for 4 quarters its totals mix the old and the new company.";
+    return;
   }
-  $("price-text").replaceChildren();
-  if (fund && !multiple) $("price-text").textContent = "There is no free P/E history for this fund, so the page cannot say if the price is high.";
-  if (multiple) {
-    const age = (points.at(-1).time - points[0].time) / (365 * DAY);
-    const span = age > YEARS - 0.1 ? `the last ${YEARS} years` : `the time since ${date(points[0].time, { month: "short", year: "numeric" })}`;
-    const text = document.createElement("span"), key = document.createElement("span"), steps = document.createElement("i");
-    text.textContent = `${now === null ? "" : `${multiple.name} is ${ratio(now)}. `}For half of ${span} it was ${ratio(multiple.low)} to ${ratio(multiple.high)}. The gray band is that range in dollars.${multiple.note ? ` ${multiple.note}` : ""}`;
-    key.className = "key";
-    for (let i = 0; i < STEPS; i++) steps.append(Object.assign(document.createElement("b"), { style: `background: var(--step-${i})` }));
-    key.append("Low", steps, `High ${multiple.name.replace("Price", "price")}`);
-    $("price-text").append(text, key);
+  const unusual = normal && Math.abs(normal / now - 1) >= 0.15; // the profit of today is far from its middle
+  const label = multiple ? judge(multiple.values, multiple) : 0;
+  // The same label with a usual profit. When it differs, the label depends on the profit of today.
+  const usualLabel = unusual && multiple?.name === "P/E" ? judge([normal], multiple) : label;
+  const level = now === null ? "" : `P/E ${ratio(now)}${unusual && usualLabel === label ? ` (${ratio(normal)} at its middle profit)` : ""}${fund || !market ? "" : `, S&P 500 ${ratio(market)}`}.`;
+  if (!multiple) {
+    const weeks = Math.max(...["operating_pe", "pe", "ps"].map(metric => weekly(rowsOf(reply, metric, "day")).length));
+    title.textContent = fund ? "Price" : income.length ? "No comparison with its own past" : "";
+    if (level) title.append(part(level));
+    if (fund) text.textContent = "There is no free P/E history for this fund, so the page cannot say if the price is high.";
+    else if (income.length) text.textContent = `The reports give a price multiple for only ${Math.min(weeks, points.length)} of the last ${points.length} weeks.`;
+    return;
   }
 
+  title.textContent = ["Cheaper than its own past", "In line with its own past", "More expensive than its own past"][label + 1]
+    + (usualLabel > label ? ", if its profit lasts" : usualLabel < label ? ", if its profit stays low" : "");
+  title.append(part(level || "No profit, so no P/E."));
+
+  const first = points[multiple.start].time, age = (points.at(-1).time - first) / (365 * DAY);
+  const span = fund ? `the time since ${date(INDEX_START, { year: "numeric" })}` : age > YEARS - 0.1 ? `the last ${YEARS} years`
+    : `the time since ${date(first, { month: "short", year: "numeric" })}`;
+  const range = `${ratio(multiple.low)} to ${ratio(multiple.high)}`;
+  const parts = [multiple.name === "P/E" ? `For half of ${span}, the P/E was ${range}.`
+    : `${multiple.name} is ${ratio(multiple.values.at(-1))}. For half of ${span}, it was ${range}.`];
+  if (fund) {
+    const all = spread(rowsOf(reply, "market_pe", "day").map(row => row.value));
+    parts.push(`The middle is ${ratio(multiple.middle)}, and ${ratio(all.middle)} since 1950. These are figures of the S&P 500, which this fund follows.`);
+  } else if (unusual) {
+    parts.push(`It keeps ${cents(margin)} of each $1. The middle of ${span} is ${cents(middle)}, which gives a P/E of ${ratio(normal)}.`);
+  } else parts.push("The gray band is that range in dollars.");
+  const filed = rowsOf(reply, "pe", "day").at(-1);
+  if (multiple.metric === "operating_pe" && filed?.time === points.at(-1).time && Math.abs(now / filed.value - 1) >= 0.15) {
+    parts.push(`With gains and losses from outside the business, it is ${ratio(filed.value)}.`);
+  }
+  const explain = Object.assign(document.createElement("span"), { textContent: parts.join(" "), className: "explain" });
+  const key = document.createElement("span"), steps = document.createElement("i");
+  key.className = "key";
+  for (let i = 0; i < STEPS; i++) steps.append(Object.assign(document.createElement("b"), { style: `background: var(--step-${i})` }));
+  key.append("Low", steps, `High ${multiple.name.replace("Price", "price")}`);
+  text.append(explain, key);
+}
+
+// The title of the lower chart.
+function moneyTitle(usualCash) {
   const latest = income.at(-1);
   const before = latest && income.findLast(row => Math.abs(latest.time - 365 * DAY - row.time) <= 16 * DAY);
   const newest = rows => latest && rows.at(-1)?.time === latest.time ? rows.at(-1).value : null;
@@ -604,14 +686,14 @@ function show(reply, prices) {
   fund = reply.kind === "fund";
   currency = reply.rows.find(row => row.metric === "price").unit;
   points = weekly(prices);
-  multiple = chooseMultiple(reply, points);
+  income = totals(reply, fund ? "dividends" : "revenue");
+  multiple = newCompany(reply) ? null : chooseMultiple(reply, points);
   const sorted = multiple?.sorted ?? [];
   points = points.map((point, i) => {
     const value = multiple?.values[i] ?? null;
     const rank = value === null ? null : sorted.filter(other => other < value).length / sorted.length;
     return { ...point, multiple: value, step: rank === null ? null : Math.min(STEPS - 1, Math.floor(rank * STEPS)) };
   });
-  income = totals(reply, fund ? "dividends" : "revenue");
   incomeName = fund ? "Dividends" : "Revenue";
   const operating = totals(reply, "operating_income");
   profit = operating.length ? operating : totals(reply, "net_income");
@@ -626,15 +708,15 @@ function show(reply, prices) {
   $("name").replaceChildren(reply.name || reply.ticker);
   if (reply.name) $("name").append(Object.assign(document.createElement("span"), { textContent: ` ${reply.ticker}` }));
 
-  titles(reply.name || reply.ticker, reply.ticker, usualCash);
+  verdict(reply);
+  moneyTitle(usualCash);
 
   const notes = [];
   if (fund && !income.length) notes.push("Yahoo has no dividends for this fund.");
   else if (fund && points.at(-1).time - income.at(-1).time > 200 * DAY) notes.push(`Yahoo lacks a newer dividend payment, so the dividends stop at ${day(income.at(-1).time)}.`);
-  else if (!income.length) notes.push("The SEC has no revenue figures for this ticker.");
+  else if (!income.length) notes.push("This page cannot read the reports of this company. A foreign company often files in another format.");
   else if (reply.kind === "finance") notes.push("Free cash flow and debt mean little for a finance company, because customer money moves through them.");
   else if (!fund && !cash.length) notes.push("There is no free cash flow figure for this company.");
-  if (!fund && income.length && !multiple) notes.push("There is no usable P/E for this company, so there is no usual range.");
   const doubt = disputed(reply);
   if (doubt.length) notes.push(`Yahoo gives a different figure for ${doubt.join(" and ")}.`);
   for (const source in reply.errors) {
