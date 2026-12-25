@@ -58,14 +58,9 @@ input:focus-visible, #chart:focus-visible { outline: 2px solid var(--focus); out
 #price-title .key { margin-left: auto; font-size: 13px; letter-spacing: 0; }
 .panel p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 18px; margin: -6px 0 8px; font-size: 13px; color: var(--muted); }
 #money-panel { position: relative; }
-#math { position: absolute; z-index: 1; right: 0; top: 0; width: min(100%, 460px); padding: 13px 18px 15px; border-radius: 12px; background: var(--fill); box-shadow: 0 8px 28px rgb(0 0 0 / .28); font-size: 14px; pointer-events: none; }
-#math h3 { margin: 0 0 9px; font-size: 15px; font-weight: 600; }
-#math dl { display: grid; grid-template-columns: repeat(5, auto); justify-content: start; align-items: baseline; gap: 4px 10px; margin: 0; }
-#math dt { grid-column: 1 / -1; margin-top: 6px; color: var(--muted); font-size: 13px; }
-#math dt:first-child { margin-top: 0; }
-#math dd { margin: 0; font-size: 17px; font-weight: 600; text-align: right; }
-#math dd.op { color: var(--muted); font-weight: 400; }
-#math p { display: block; margin: 9px 0 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
+#math { position: absolute; z-index: 1; right: 130px; top: 0; display: grid; grid-template-columns: repeat(5, auto); gap: 3px 12px; align-items: baseline; padding: 12px 18px; border-radius: 12px; background: var(--fill); box-shadow: 0 8px 28px rgb(0 0 0 / .28); font-size: 17px; font-weight: 600; text-align: right; pointer-events: none; }
+#math .sign, #math .name { color: var(--muted); font-weight: 400; }
+#math .name { margin-bottom: 7px; font-size: 12px; line-height: 1; }
 .key { display: inline-flex; align-items: center; gap: 7px; }
 .key i { display: flex; }
 .key b { width: 18px; height: 8px; }
@@ -78,7 +73,7 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
 .facts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px clamp(14px, 3vw, 40px); margin-top: clamp(8px, 1.8vh, 18px); }
 .facts h2 { margin: 0; font-size: 13px; font-weight: 400; color: var(--muted); }
 .facts strong { display: block; font-size: 22px; line-height: 1.25; letter-spacing: -.02em; }
-.facts svg { display: block; width: 100%; height: clamp(56px, 10.5vh, 92px); margin: 4px 0 0; overflow: visible; }
+.facts svg { touch-action: none; cursor: crosshair; display: block; width: 100%; height: clamp(56px, 10.5vh, 92px); margin: 4px 0 0; overflow: visible; }
 .facts text { fill: var(--muted); font-size: 12px; }
 .facts .then { fill: var(--ink); font-size: 13px; font-weight: 600; }
 .facts small { display: block; font-size: 13px; line-height: 1.35; color: var(--muted); }
@@ -94,6 +89,7 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
   form { width: 120px; align-self: flex-start; }
   #price-panel { flex-grow: 1.2; }
   .facts { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+  #math { right: auto; left: 0; gap: 3px 7px; padding: 10px 12px; font-size: 15px; }
   .plot text { font-size: 12px; }
   .plot .value { font-size: 15px; }
   .facts small { font-size: 12px; }
@@ -103,9 +99,9 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
   .facts strong { font-size: 17px; }
   .facts svg { height: 66px; }
 }
-@media (max-height: 740px) { .facts svg { height: 58px; } #math { top: auto; bottom: 0; } }
+@media (max-height: 740px) { .facts svg { height: 58px; } }
 @media (max-width: 520px) and (max-height: 740px) { .facts svg { display: none; } }
-@media (max-height: 640px) { #math { padding: 9px 16px 10px; } #math h3 { margin-bottom: 5px; } #math dd { font-size: 15px; } #math p { display: none; } .facts svg { display: none; } #note { display: none; } .facts small { display: none; } .facts strong { font-size: 18px; } .panel p { display: none; } .panel h2 { margin-bottom: 4px; font-size: 15px; } }
+@media (max-height: 640px) { .facts svg { display: none; } #note { display: none; } .facts small { display: none; } .facts strong { font-size: 18px; } .panel p { display: none; } .panel h2 { margin-bottom: 4px; font-size: 15px; } }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -427,8 +423,8 @@ function read(index) {
     value: whole(point.value), name: moving ? "Price" : "Price now",
   }];
   if (multiple && point.multiple !== null) {
-    const [low, high] = usual(point), range = `${ratio(multiple.low)}–${ratio(multiple.high)}`;
-    prices.push({ at: y((low + high) / 2), color: "var(--muted)", value: high < 1000 ? `${whole(low)}–${whole(high).replace(/^\D+/, "")}` : `${dollars(low / 1000, 1)}–${(high / 1000).toFixed(1)}K`, name: multiple.name === "P/E" ? `At P/E ${range}` : `At ${range}×` });
+    const [low, high] = usual(point), range = `${ratio(multiple.high)}–${ratio(multiple.low)}`;
+    prices.push({ at: y((low + high) / 2), color: "var(--muted)", value: high < 1000 ? `${whole(high)}–${whole(low)}` : `${dollars(high / 1000, 1)}–${dollars(low / 1000, 1)}K`, name: multiple.name === "P/E" ? `At P/E ${range}` : `At ${range}×` });
   }
   mark(view.price, point.time, moving, prices);
 
@@ -526,7 +522,7 @@ function drawMultiple(svg) {
   }
   const now = known.at(-1);
   add(svg, "circle", { cx: x(now.time), cy: y(now.multiple), r: 4, fill: colorOf(now) });
-  add(svg, "text", { x: 0, y: height + 13, class: "then" }, `${ratio(low)}–${ratio(high)}`);
+  add(svg, "text", { x: 0, y: height + 13, class: "then" }, `${ratio(high)}–${ratio(low)}`);
   add(svg, "text", { x: 0, y: height + 27 }, fund ? "half the time since 1990" : "half the time");
   svg.onpointermove = svg.onpointerdown = event => {
     const time = first + (event.offsetX - 4) / (width - 8) * (last - first);
@@ -535,13 +531,7 @@ function drawMultiple(svg) {
     showMath(event.offsetY > y(high) - 6 && event.offsetY < y(low) + 6 ? point : event.offsetY > height ? points.at(-1) : null);
   };
   svg.onpointerleave = () => { read(null); showMath(null); };
-  const ring = add(svg, "circle", { r: 4, fill: "var(--page)", stroke: "var(--high)", "stroke-width": 2, visibility: "hidden" });
-  return row => {
-    ring.setAttribute("visibility", row ? "visible" : "hidden");
-    if (!row) return;
-    ring.setAttribute("cx", x(row.time));
-    ring.setAttribute("cy", y(row.value));
-  };
+  return pointer(svg, x, y, height, "var(--high)");
 }
 
 function fundFacts(reply) {
@@ -604,7 +594,7 @@ function drawFacts() {
 }
 
 // One small line. The dotted level is the one that matters, and the values below are for past years.
-// Return a function that puts a ring on one row, or hides it.
+// Return a function that moves the line and the ring.
 function drawFact(svg, { rows, color, format, short = format, limit = null, next = null, usual = null }) {
   const width = svg.clientWidth, height = svg.clientHeight - 30; // two lines of text
   const end = rows.at(-1).time, last = end + 365 * DAY;          // room for the next year
@@ -646,39 +636,47 @@ function drawFact(svg, { rows, color, format, short = format, limit = null, next
       add(svg, "circle", { cx: x(row.time), cy: y(row.value), r: 3, fill: color });
     }
   }
-  const ring = add(svg, "circle", { r: 4, fill: "var(--page)", stroke: color, "stroke-width": 2, visibility: "hidden" });
-  return row => {
-    ring.setAttribute("visibility", row ? "visible" : "hidden");
-    if (!row) return;
-    ring.setAttribute("cx", x(row.time));
-    ring.setAttribute("cy", y(row.value));
+  svg.onpointermove = svg.onpointerdown = event => {
+    const time = start + (event.offsetX - 4) / (width - 8) * (last - start);
+    read(time < points[0].time ? null : nearestWeek(time)); // the large charts have fewer years
   };
+  svg.onpointerleave = () => read(null);
+  return pointer(svg, x, y, height, color);
 }
+
+// The line and the ring that follow the pointer in a small chart. Without a time, both hide.
+function pointer(svg, x, y, height, color) {
+  const hair = add(svg, "line", { y1: 0, y2: height, stroke: "var(--muted)", "stroke-opacity": 0.6 });
+  const ring = add(svg, "circle", { r: 4, fill: "var(--page)", stroke: color, "stroke-width": 2 });
+  const move = (time, row) => {
+    hair.setAttribute("visibility", time === null ? "hidden" : "visible");
+    ring.setAttribute("visibility", row ? "visible" : "hidden");
+    if (time !== null) for (const end of ["x1", "x2"]) hair.setAttribute(end, x(time));
+    if (row) {
+      ring.setAttribute("cx", x(row.time));
+      ring.setAttribute("cy", y(row.value));
+    }
+  };
+  move(null, null);
+  return move;
+}
+
+const nearestWeek = time => points.reduce((best, point, i) => Math.abs(point.time - time) < Math.abs(points[best].time - time) ? i : best, 0);
 
 // The steps from the price to the band, for one week.
 function showMath(point) {
   const card = $("math");
   card.hidden = !point || !multiple || point.multiple === null;
   if (card.hidden) return;
-  const isEarnings = multiple.name === "P/E", kind = isEarnings ? "P/E" : "price to revenue", one = point.value / point.multiple;
-  const share = dollars(one), cost = value => dollars(value, value < 10 ? 2 : 0), exact = value => value.toFixed(1);
-  const what = !isEarnings ? "revenue" : fund ? "S&P 500 earnings" : "profit";
-  const source = !isEarnings ? "the revenue of the last 12 months, for one share"
-    : fund ? "what the S&P 500 companies earned in 12 months, for one share of this fund"
-    : multiple.metric === "operating_pe" ? "the operating profit of the last 12 months after interest and 21% tax, for one share"
-    : "the net profit of the last 12 months, for one share";
-  const list = document.createElement("dl");
-  const put = (tag, textContent, className = "") => list.append(Object.assign(document.createElement(tag), { textContent, className }));
-  const row = (a, sign, b, c) => { put("dd", a); put("dd", sign, "op"); put("dd", b); put("dd", "=", "op"); put("dd", c); };
-  put("dt", `Price ÷ yearly ${what} per share = ${kind}`);
-  row(cost(point.value), "÷", share, exact(point.multiple));
-  put("dt", "The two edges of the band");
-  for (const edge of [multiple.low, multiple.high]) row(exact(edge), "×", share, cost(edge * one));
-  const past = fund ? "months since 1990" : `${multiple.values.filter(value => value !== null).length} weeks on this chart`;
-  card.replaceChildren(
-    Object.assign(document.createElement("h3"), { textContent: point === points.at(-1) ? "How the band works, today" : `How the band works, ${day(point.time)}` }), list,
-    Object.assign(document.createElement("p"), { textContent: `Half of the ${past} had a ${kind} from ${exact(multiple.low)} to ${exact(multiple.high)}. ${share} is ${source}.` }),
-  );
+  const one = point.value / point.multiple, cost = value => dollars(value, value < 10 ? 2 : 0);
+  const earnings = multiple.name === "P/E";
+  const cells = [
+    [cost(point.value), "÷", dollars(one), "=", point.multiple.toFixed(1)],
+    ["price", "", `${earnings ? fund ? "earnings" : "profit" : "revenue"} per share`, "", earnings ? "P/E" : "times"],
+    ...[multiple.high, multiple.low].map(edge => [edge.toFixed(1), "×", dollars(one), "=", cost(edge * one)]),
+  ];
+  card.replaceChildren(...cells.flatMap((row, i) => row.map((textContent, j) =>
+    Object.assign(document.createElement("span"), { textContent, className: i === 1 ? "name" : j % 2 ? "sign" : "" }))));
 }
 
 // Show each number on one day, or the newest one.
@@ -686,7 +684,7 @@ function readFacts(time) {
   facts.forEach(({ value, rows, format, point }, i) => {
     const row = time === null ? rows?.at(-1) : rows?.findLast(row => row.time <= time);
     $("facts").children[i].querySelector("strong").textContent = value ?? (row ? format(row.value) : "–");
-    point?.(time === null ? null : row);
+    point?.(time, time === null ? null : row);
   });
 }
 
@@ -735,7 +733,7 @@ function verdict(reply) {
   const first = points[multiple.start].time, age = (points.at(-1).time - first) / (365 * DAY);
   const span = fund ? `the time since ${date(INDEX_START, { year: "numeric" })}` : age > YEARS - 0.1 ? `the last ${YEARS} years`
     : `the time since ${date(first, { month: "short", year: "numeric" })}`;
-  const range = `${ratio(multiple.low)} to ${ratio(multiple.high)}`;
+  const range = `${ratio(multiple.high)} to ${ratio(multiple.low)}`;
   const parts = [multiple.name === "P/E" ? `For half of ${span}, the P/E was ${range}.`
     : `${multiple.name} is ${ratio(multiple.values.at(-1))}. For half of ${span}, it was ${range}.`];
   if (fund) {
@@ -874,10 +872,7 @@ chart.onpointermove = money.onpointermove = event => {
   if (!view) return;
   const { left, right } = view.price, first = points[0].time;
   const time = first + (event.offsetX - left) / (right - left) * (points.at(-1).time - first);
-  let nearest = 0;
-  points.forEach((point, i) => {
-    if (Math.abs(point.time - time) < Math.abs(points[nearest].time - time)) nearest = i;
-  });
+  const nearest = nearestWeek(time);
   // Over the band, or over its label for the numbers of today.
   const point = points[nearest], isPrice = event.currentTarget === chart && multiple && point.multiple !== null;
   const edges = isPrice ? usual(point).map(view.price.y) : null, onLabel = isPrice && event.offsetX > right;
