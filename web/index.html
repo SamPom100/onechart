@@ -24,16 +24,20 @@
   --step-4: var(--burn);
 }
 * { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 body {
   margin: 0; background: var(--page); color: var(--ink);
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
 }
-.page { max-width: 1080px; margin: 0 auto; padding: clamp(14px, 2.5vw, 28px) clamp(16px, 4vw, 36px) 32px; }
+.page {
+  display: flex; flex-direction: column; height: 100dvh; max-width: 1280px; margin: 0 auto;
+  padding: clamp(12px, 2.6vh, 28px) clamp(16px, 4vw, 36px) clamp(10px, 2vh, 20px);
+}
 .top { display: flex; flex-wrap: wrap-reverse; align-items: flex-end; justify-content: space-between; gap: 14px 24px; }
 h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
 h1 span, #detail { color: var(--muted); font-weight: 400; }
-#price { min-height: 1em; margin: 6px 0 8px; font-size: clamp(42px, 6vw, 60px); font-weight: 600; line-height: 1; letter-spacing: -.035em; }
+#price { min-height: 1em; margin: 6px 0 8px; font-size: clamp(32px, min(7vh, 10vw), 60px); font-weight: 600; line-height: 1; letter-spacing: -.035em; }
 #detail { min-height: 1.4em; }
 form { position: relative; align-self: flex-end; width: 220px; margin-left: auto; }
 form svg { position: absolute; left: 15px; top: 14px; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
@@ -43,22 +47,24 @@ input::placeholder { color: var(--muted); opacity: 1; }
 :focus { outline: none; }
 input:focus-visible, #chart:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 
-.key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-height: 20px; margin: 26px 0 8px; font-size: 13px; color: var(--muted); }
+.key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-height: 20px; margin: clamp(8px, 2.4vh, 26px) 0 8px; font-size: 13px; color: var(--muted); }
 .key span { display: inline-flex; flex: none; align-items: center; gap: 7px; }
 .key i { width: 12px; height: 10px; border-radius: 2px; }
 .key .steps { gap: 0; }
 .key .steps i { width: 20px; border-radius: 0; }
-main { transition: opacity .15s; }
+main, #money-section { display: flex; flex-direction: column; min-height: 0; }
+main { flex: 1; transition: opacity .15s; }
 main.loading { opacity: .35; }
-svg.plot { display: block; width: 100%; touch-action: pan-y; }
-#chart { height: clamp(230px, 40vh, 380px); cursor: crosshair; }
-#money { height: 250px; }
+svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action: none; }
+#chart { flex-grow: 3; cursor: crosshair; }
+#money-section { flex: 2.6 1 0; }
 .plot text { fill: var(--muted); font-size: 13px; }
 .plot .value { fill: var(--ink); font-weight: 600; }
 .plot .halo { paint-order: stroke; stroke: var(--page); stroke-width: 4px; stroke-linejoin: round; }
-#message { padding: 18vh 0; text-align: center; color: var(--muted); font-size: 18px; }
-#message:empty { display: none; }
-#note { margin: 18px 0 0; color: var(--muted); font-size: 13px; }
+#message { margin: auto; text-align: center; color: var(--muted); font-size: 18px; }
+#message:empty, #note:empty { display: none; }
+#note { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+@media (max-width: 520px) { #money-section { flex-grow: 3; } }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -267,7 +273,8 @@ function drawMoney() {
   const small = right < 520;
   const highest = Math.max(...years.map(year => year.sales));
   const lowest = Math.min(0, ...years.map(year => year.cash ?? 0));
-  const top = small ? 40 : 24, bottom = height - (lowest < 0 ? 46 : 30);
+  const roomy = height >= 120;
+  const top = small && roomy ? 40 : 24, bottom = height - (lowest < 0 ? 46 : 30);
   const y = value => bottom - (value - lowest) / (highest - lowest) * (bottom - top);
   const slot = right / years.length, wide = Math.min(slot * 0.74, 150), zero = y(0);
   const label = (x, y, text, strong = true) => add(money, "text", {
@@ -290,7 +297,7 @@ function drawMoney() {
     const at = crowded ? y(year.cash) - 23 : salesTop - 8;
     const growth = year.growth === null ? "" : `${signed(year.growth, Math.abs(year.growth * 100).toFixed(0))}%`;
     label(x, at, small || !growth ? big(year.sales) : `${big(year.sales)}  ${growth}`);
-    if (small && growth) label(x, at - 15, growth, false);
+    if (small && roomy && growth) label(x, at - 15, growth, false);
     label(x, height - 4, date(year.time, { month: "short", year: small ? "2-digit" : "numeric" }), false);
   });
   add(money, "line", { x1: 0, x2: right, y1: zero, y2: zero, stroke: "var(--muted)" });
