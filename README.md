@@ -3,7 +3,7 @@
 Two charts for one stock, for the last 5 years:
 
 - **Price.** The color shows the P/E: green when it is low for this company, red when it is high. A company with little or no profit uses price to sales.
-- **Sales and free cash flow** in dollars, for each 12 months. Red below the line means that the company burned cash.
+- **Revenue and free cash flow** in dollars, for each 12 months. Red below the line means that the company burned cash.
 
 ```bash
 ./run.sh

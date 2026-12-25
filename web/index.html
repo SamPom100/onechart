@@ -87,7 +87,7 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
     <svg class="plot" id="chart" tabindex="0" role="img" aria-label="Weekly stock price for the last 5 years, colored by its price multiple. Use the left and right arrow keys to read a week."></svg>
     <section id="money-section">
       <div class="key" id="money-key"></div>
-      <svg class="plot" id="money" role="img" aria-label="Sales and free cash flow for each of the last 5 years"></svg>
+      <svg class="plot" id="money" role="img" aria-label="Revenue and free cash flow for each of the last 5 years"></svg>
     </section>
     <p id="note"></p>
   </main>
@@ -326,13 +326,13 @@ function show(reply, prices) {
     colors, label: `${multiple.name}, from ${ratio(sorted[0])} (low) to ${ratio(sorted.at(-1))} (high)`,
   }] : []);
   legend("money-key", [
-    { colors: ["var(--sales)"], label: "Sales, 12 months" },
+    { colors: ["var(--sales)"], label: "Revenue, 12 months" },
     ...(years.some(year => year.cash >= 0 && year.cash !== null) ? [{ colors: ["var(--cash)"], label: "Free cash flow" }] : []),
     ...(years.some(year => year.cash < 0) ? [{ colors: ["var(--burn)"], label: "Cash burned" }] : []),
   ]);
 
   const notes = [];
-  if (!years.length) notes.push("The SEC has no sales figures for this ticker.");
+  if (!years.length) notes.push("The SEC has no revenue figures for this ticker.");
   else if (years.some(year => year.cash === null)) notes.push("Some years have no free cash flow figure.");
   for (const source in reply.errors) {
     const saved = reply.refreshed_at[source];
