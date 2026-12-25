@@ -95,15 +95,75 @@ def pick(rows, order=ORDER):
     return result
 
 
-def sales_per_share(sales, shares):
-    """12-month sales divided by the newest share count of the same period."""
+def share_counts(shares, net_income=(), eps=()):
+    """Return {period end: share count}.
+
+    Net income divided by EPS gives the average count of the year. It fills the gaps, and it
+    replaces a filed count in the wrong unit, such as millions.
+    """
     # A quarter average is newer than a year average, so it wins.
-    counts = {row.period_end: row for row, _ in sorted(shares, key=lambda e: e[0].span == "quarter")}
+    counts = {row.period_end: row.value for row, _ in sorted(shares, key=lambda e: e[0].span == "quarter")}
+    per_share = {row.period_end: row.value for row, _ in eps}
+    for row, _ in net_income:
+        earned = per_share.get(row.period_end, 0)
+        # A small EPS has too few digits to divide by.
+        if abs(earned) < 0.5 or row.value / earned <= 0:
+            continue
+        implied = row.value / earned
+        if not 0.1 < counts.get(row.period_end, 0) / implied < 10:
+            counts[row.period_end] = implied
+    return counts
+
+
+def divide_by_shares(rows, counts):
     return [
-        (replace(row, value=row.value / counts[row.period_end].value, unit=f"{row.unit}/share"), check)
-        for row, check in sales
+        (replace(row, value=row.value / counts[row.period_end], unit=f"{row.unit}/share"), check)
+        for row, check in rows
         if row.period_end in counts
     ]
+
+
+def core_income(income, interest):
+    """Operating income less interest and a flat tax.
+
+    It leaves out gains and losses on investments, which can double the net income of a year.
+    """
+    paid = sorted((row.period_end, abs(row.value)) for row, _ in interest)
+    result = []
+    for row, check in income:
+        recent = [value for end, value in paid if timedelta(0) <= row.period_end - end <= timedelta(days=380)]
+        value = (row.value - (recent[-1] if recent else 0)) * (1 - TAX)
+        result.append((replace(row, value=value), check))
+    return result
+
+
+def fund_earnings(prices, index_earnings):
+    """The earnings behind one fund share, from the earnings for each dollar of its index."""
+    months = {}
+    for row, _ in prices:
+        months.setdefault((row.period_end.year, row.period_end.month), []).append(row)
+    result = []
+    for row, check in index_earnings:
+        days = months.get((row.period_end.year, row.period_end.month))
+        if days:
+            # The index level in the table is a monthly average, so the price is one too.
+            value = row.value * sum(day.value for day in days) / len(days)
+            result.append((replace(row, metric="eps", value=value, unit=f"{days[0].unit}/share"), check))
+    return result
+
+
+def return_on_equity(net_income, equity):
+    """12-month net income divided by the average equity of now and one year ago."""
+    owned = {row.period_end: row.value for row, _ in equity}
+    result = []
+    for row, check in net_income:
+        year_ago = row.period_end - timedelta(days=365)
+        before = next((day for day in owned if abs(day - year_ago) <= SAME_PERIOD), None)
+        if before is None or row.period_end not in owned or min(owned[before], owned[row.period_end]) <= 0:
+            continue
+        value = round(row.value * 2 / (owned[before] + owned[row.period_end]), 4)
+        result.append((replace(row, metric="roe", value=value, unit="ratio"), check))
+    return result
 
 
 def price_multiple(metric, prices, per_share):
@@ -169,25 +229,33 @@ def load(ticker, store=None):
     ticker = ticker.strip().upper().replace(".", "-")
     errors = refresh(ticker, store)
     picked = pick(store.load_rows(ticker))
-    prices, eps, sales, income, fcf, stock_pay, debt, cash, equity = (
+    prices, eps, sales, income, interest, net, fcf, stock_pay, debt, cash, equity, dividends, index = (
         [entry for entry in picked if (entry[0].metric, entry[0].span) == wanted]
         for wanted in [
             ("price", "day"), ("eps", "12m"), ("revenue", "12m"), ("operating_income", "12m"),
-            ("fcf", "12m"), ("stock_pay", "12m"), ("debt", "day"), ("cash", "day"), ("equity", "day"),
+            ("interest", "12m"), ("net_income", "12m"), ("fcf", "12m"), ("stock_pay", "12m"),
+            ("debt", "day"), ("cash", "day"), ("equity", "day"), ("dividends", "12m"),
+            ("index_earnings", "12m"),
         ]
     )
-    shares = [entry for entry in picked if entry[0].metric == "shares"]
+    counts = share_counts([entry for entry in picked if entry[0].metric == "shares"], net, eps)
+    replies = saved_replies(ticker, "yahoo", store)
     picked += subtract("fcf_after_stock_pay", fcf, stock_pay)
     picked += subtract("net_debt", debt, cash)
     picked += return_on_capital(income, debt, cash, equity)
+    picked += return_on_equity(net, equity)
     if prices:
         start = prices[0][0].period_end
         picked = [entry for entry in picked if entry[0].period_end >= start]
-    picked += price_multiple("pe", prices, eps)
-    picked += price_multiple("ps", prices, sales_per_share(sales, shares))
+    picked += price_multiple("pe", prices, eps or fund_earnings(prices, index))
+    picked += price_multiple("operating_pe", prices, divide_by_shares(core_income(income, interest), counts))
+    picked += price_multiple("ps", prices, divide_by_shares(sales, counts))
+    picked += price_multiple("pb", prices, divide_by_shares(equity, counts))
+    picked += price_multiple("pd", prices, dividends)
     return {
         "ticker": ticker,
-        "name": yahoo.company_name(saved_replies(ticker, "yahoo", store)),
+        "name": yahoo.company_name(replies),
+        "fund": yahoo.is_fund(replies),
         "refreshed_at": {name: when.isoformat() for name, when in store.refreshed_at(ticker).items()},
         "errors": errors,
         "rows": [row.to_json() | {"check": check} for row, check in picked],

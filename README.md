@@ -10,7 +10,13 @@ Two numbers with their 5-year trends are below the charts:
 - **Net debt** is debt less cash and short-term investments, without leases. It is red above 3 years of operating profit.
 - **Return on capital** is operating profit after a flat 21% tax, divided by debt plus equity less cash. It is red below 10%.
 
-The band compares a company only with its own past. It does not show what the stock is worth.
+Some tickers show other figures:
+
+- **Banks and brokers:** net profit, return on equity, and price to book. Customer money moves through their cash and debt, so those figures mean little.
+- **VOO, SPY, VTI, and similar funds:** the P/E of the S&P 500, dividends for one share, dividend yield, largest holdings, and cost. VTI holds the whole US market, so the S&P 500 stands in for it.
+- **Other funds:** the same, but with no usual range, because there is no free P/E history. Dividends are not used as a price test: they gave a different answer from the P/E for VOO.
+
+The band compares a stock only with its own past. It does not show what the stock is worth.
 
 ```bash
 ./run.sh
@@ -34,7 +40,7 @@ One row looks like this (`data/model.py`):
 
 | Field | Meaning |
 |---|---|
-| `metric` | From a provider: `price`, `revenue`, `operating_income`, `fcf`, `stock_pay`, `eps`, `shares`, `debt`, `cash`, `equity`. Calculated: `pe`, `ps`, `fcf_after_stock_pay`, `net_debt`, `roic` |
+| `metric` | From a provider: `price`, `revenue`, `operating_income`, `fcf`, `stock_pay`, `interest`, `net_income`, `eps`, `shares`, `debt`, `cash`, `equity`, `dividends`, `fee`, `top_10`, `index_earnings`. Calculated: `pe`, `operating_pe`, `ps`, `pb`, `pd`, `fcf_after_stock_pay`, `net_debt`, `roic`, `roe` |
 | `span` | `day`, `quarter`, or `12m` |
 | `period_end` | Last day of the period |
 | `known_on` | Day that the value became public |
@@ -46,10 +52,12 @@ One row looks like this (`data/model.py`):
 - Per-share values use today's share count, so splits do not show as jumps.
 - Free cash flow is operating cash less equipment and capitalized software.
 - `pe` is the price divided by the 12-month diluted EPS that was public on that day.
-- `ps` is the price divided by the 12-month sales per share that were public on that day.
-- `shares` is the average diluted count that the company filed. It is never calculated for a missing quarter.
+- `operating_pe` uses operating income less interest and a flat 21% tax. It leaves out gains on investments, which doubled the 2026 profit of Alphabet. The page shows this one as the P/E.
+- `ps`, `pb`, and `pd` are the price divided by 12-month sales, equity, and 12-month dividends per share.
+- `shares` is the average diluted count that the company filed. For a multiple, net income divided by EPS fills a missing count.
+- `dividends` has no value for a year with a missing payment.
 - `debt`, `cash`, and `equity` have the span `day`. `cash` includes short-term investments. `debt` leaves out leases.
-- Banks and brokers have no `debt`, `cash`, or `equity`. A company that pays interest but has no usable debt label has no `debt`.
+- Banks and brokers have no `debt`, `cash`, or `fcf`. A company that pays interest but has no usable debt label has no `debt`.
 - `debt` is 0 when a company has no debt label and its interest is below 0.1% of revenue.
 - A missing value has no row.
 

@@ -6,7 +6,7 @@ import pytest
 from data import calls, service
 from data.calls import Calls
 from data.model import Row
-from data.providers import sec, yahoo
+from data.providers import sec, sp500, yahoo
 from data.store import Store
 
 
@@ -171,7 +171,7 @@ def test_sec_gives_no_debt_when_the_label_is_missing():
     facts = equity | label("Revenues", YEAR_TO_DATE) | label("InterestExpense", YEAR_TO_DATE)
     assert ("debt", "day", "2024-03-31") not in parse(facts)
     bank = equity | label("Revenues", YEAR_TO_DATE) | label("Deposits", [on("2024-03-31", 9, "2024-05-01")])
-    assert not [key for key in parse(bank) if key[1] == "day"]
+    assert [key[0] for key in parse(bank) if key[1] == "day"] == ["equity"]
 
 
 def test_return_on_capital_uses_average_capital_and_skips_a_loss():
@@ -231,13 +231,57 @@ def test_pe_uses_only_public_positive_current_eps():
         ("2024-04-15", 20, "agree"), ("2024-05-01", 10, "single")]
 
 
-def test_sales_per_share_prefers_the_quarter_average():
+def test_share_count_prefers_the_quarter_average_and_fixes_a_bad_one():
     sales = [(make("revenue", value=100, unit="USD"), "agree"), (make("revenue", "2023-12-31", 90, unit="USD"), "agree")]
     shares = [
         (make("shares", value=10, span="quarter", unit="shares"), "single"),
         (make("shares", value=20, unit="shares"), "single"),
     ]
-    assert service.sales_per_share(sales, shares) == [(make("revenue", value=10), "agree")]
+    counts = service.share_counts(shares)
+    assert service.divide_by_shares(sales, counts) == [(make("revenue", value=10), "agree")]
+    net, eps = [(make("net_income", value=30, unit="USD"), "single")], [(make(value=3.0), "single")]
+    assert service.share_counts(shares, net, eps) == counts
+    in_millions = [(make("shares", value=0.00001, unit="shares"), "single")]
+    assert list(service.share_counts(in_millions, net, eps).values()) == [10]
+    assert list(service.share_counts([], net, eps).values()) == [10]
+
+
+def test_core_income_leaves_out_gains_and_pays_interest():
+    income = [(make("operating_income", value=110, unit="USD"), "single")]
+    interest = [(make("interest", "2023-12-31", 10, unit="USD"), "single")]
+    [(row, _)] = service.core_income(income, interest)
+    assert row.value == 79
+
+
+def test_return_on_equity():
+    net = [(make("net_income", value=30, unit="USD"), "single")]
+    equity = [(make("equity", end, value, span="day", unit="USD"), "single")
+              for end, value in [("2023-03-31", 100), ("2024-03-31", 200)]]
+    [(row, _)] = service.return_on_equity(net, equity)
+    assert (row.metric, row.value) == ("roe", 0.2)
+
+
+def test_fund_dividends_count_each_payment_once():
+    paid = [(date(2023, 12, 20), 4), (date(2024, 6, 20), 1), (date(2024, 12, 18), 5), (date(2025, 6, 24), 2)]
+    assert yahoo.yearly_dividends(paid) == [(date(2024, 12, 18), 6), (date(2025, 6, 24), 7)]
+
+
+def test_fund_dividends_skip_a_year_with_a_missing_payment():
+    paid = [(date(year, month, 20), 1) for year in (2023, 2024, 2025) for month in (3, 6, 9, 12)]
+    paid.remove((date(2025, 9, 20), 1))
+    days = [day.isoformat() for day, _ in yahoo.yearly_dividends(paid)]
+    assert days == ["2024-03-20", "2024-06-20", "2024-09-20", "2024-12-20", "2025-03-20", "2025-06-20"]
+
+
+def test_fund_earnings_scale_the_index_to_one_share():
+    replies = {"earnings": [{"Date": "2024-03-01", "SP500": "5000", "Earnings": "200"},
+                            {"Date": "2024-04-01", "SP500": "5000", "Earnings": "210"}]}
+    index = [(row, "single") for row in sp500.parse("VOO", replies)]
+    prices = [(make("price", f"2024-03-{day}", value, span="day", unit="USD"), "single")
+              for day, value in [("10", 400), ("20", 600)]]
+    [(row, _)] = service.fund_earnings(prices, index)
+    assert (row.value, row.unit, row.period_end) == (20, "USD/share", date(2024, 3, 31))
+    assert sp500.parse("GOOGL", {}) == []
 
 
 # Cache

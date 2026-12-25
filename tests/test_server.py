@@ -1,3 +1,4 @@
+import gzip
 import json
 import threading
 import urllib.error
@@ -17,6 +18,13 @@ def address(monkeypatch):
     yield f"http://127.0.0.1:{web.server_port}"
     web.shutdown()
     web.server_close()
+
+
+def test_reply_is_compressed_on_request(address):
+    request = urllib.request.Request(address + "/api/NET", headers={"Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(request) as reply:
+        assert reply.headers["Content-Encoding"] == "gzip"
+        assert json.loads(gzip.decompress(reply.read()))["ticker"] == "NET"
 
 
 def test_page_and_data(address):

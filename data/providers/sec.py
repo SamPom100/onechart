@@ -51,6 +51,7 @@ SHARES = [
 ]
 OPERATING_INCOME = ["OperatingIncomeLoss"]
 STOCK_PAY = ["ShareBasedCompensation"]
+NET_INCOME = ["NetIncomeLoss"]
 
 # Balance sheet. The first label that has a value on a day wins.
 DEBT_LATER = [
@@ -95,7 +96,7 @@ EQUITY = [
     "StockholdersEquity",
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
 ]
-# A bank or broker has one of these. Customer money makes its debt and cash hard to compare.
+# A bank or broker has one of these. Customer money moves through its debt, cash, and cash flow.
 BANK = [
     "Deposits", "RevenuesNetOfInterestExpense", "IncreaseDecreaseInSecuritiesLoanedTransactions",
 ]
@@ -364,11 +365,15 @@ def total_debt(facts, days, revenue):
     return debt if days and max(days) in debt else {}
 
 
+def is_bank(facts):
+    return any(facts.get(label) for label in BANK)
+
+
 def balances(facts, revenue):
     """Return (debt, cash with short-term investments, equity), each as {day: value}."""
-    if any(facts.get(label) for label in BANK):
-        return {}, {}, {}
     equity = balance(facts, EQUITY)
+    if is_bank(facts):
+        return {}, {}, equity
     investments = balance(facts, INVESTMENTS)
     cash = {day: value + investments.get(day, 0) for day, value in balance(facts, CASH).items()}
     return total_debt(facts, equity, revenue), cash, equity
@@ -391,7 +396,9 @@ def parse(ticker, replies):
     eps = measure_eps(facts, splits)
     shares = measure_shares(facts, splits)
     filed = filing_dates(facts)
-    operating_income, stock_pay = measure(facts, OPERATING_INCOME), measure(facts, STOCK_PAY)
+    operating_income, stock_pay, net_income, interest = (
+        measure(facts, labels) for labels in (OPERATING_INCOME, STOCK_PAY, NET_INCOME, INTEREST)
+    )
     debt, liquid, equity = balances(facts, revenue[1])
 
     def make(metric, span, end, value, unit):
@@ -407,7 +414,9 @@ def parse(ticker, replies):
         found = {
             ("revenue", "USD"): revenue[i],
             ("operating_income", "USD"): operating_income[i],
-            ("fcf", "USD"): free_cash_flow(cash[i], capex[i], software[i]),
+            ("interest", "USD"): interest[i],
+            ("net_income", "USD"): net_income[i],
+            ("fcf", "USD"): {} if is_bank(facts) else free_cash_flow(cash[i], capex[i], software[i]),
             ("stock_pay", "USD"): stock_pay[i],
             ("eps", "USD/share"): eps[i],
             ("shares", "shares"): shares[i],
