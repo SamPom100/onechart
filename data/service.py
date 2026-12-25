@@ -117,24 +117,32 @@ def pick(rows, order=ORDER):
 def share_counts(shares, net_income=(), eps=()):
     """Return {period end: share count}.
 
-    Net income divided by EPS gives the average count of the year. It fills the gaps, and it
-    replaces a filed count in the wrong unit, such as millions.
+    Net income divided by EPS gives the average count of the year. It fills the gaps. When it is
+    far from the filed count, one of them has a wrong unit or a typing error. Then the one that is
+    nearer to the usual count wins.
     """
     # A quarter average is newer than a year average, so it wins.
     counts = {row.period_end: row.value for row, _ in sorted(shares, key=lambda e: e[0].span == "quarter")}
     per_share = {row.period_end: row.value for row, _ in eps}
-    for row, _ in net_income:
-        earned = per_share.get(row.period_end, 0)
-        # A small EPS has too few digits to divide by.
-        if abs(earned) < 0.5 or row.value / earned <= 0:
-            continue
-        implied = row.value / earned
-        if not 0.1 < counts.get(row.period_end, 0) / implied < 10:
-            counts[row.period_end] = implied
+    # A small EPS has too few digits to divide by.
+    implied = {
+        row.period_end: row.value / per_share[row.period_end] for row, _ in net_income
+        if abs(per_share.get(row.period_end, 0)) >= 0.5 and row.value / per_share[row.period_end] > 0
+    }
+    usual = statistics.median(implied.values()) if implied else 0
+    for end, count in implied.items():
+        filed = counts.get(end, 0)
+        if not 0.1 < filed / count < 10 and (not filed or off(count, usual) < off(filed, usual)):
+            counts[end] = count
     return counts
 
 
-def share_history(counts, sources, prices):
+def off(a, b):
+    """How many times two positive numbers differ."""
+    return max(a / b, b / a)
+
+
+def share_history(counts, sources, prices, spin_offs=()):
     """The share count at each period end, as rows.
 
     Private shares become public ones at an IPO, and the averages mix both for a year. So the
@@ -150,6 +158,10 @@ def share_history(counts, sources, prices):
     rows = {row.period_end: row for row, _ in sources}
     result = []
     for end, value in sorted(counts.items()):
+        # A spin-off changes the price of old shares, and not their number.
+        for spin_off, _ in spin_offs:
+            if end < spin_off.period_end:
+                value /= spin_off.value
         if end < start or not 0.01 < value / usual < 100:
             continue
         if result and value < result[-1][0].value * 2 / 3:
@@ -193,6 +205,15 @@ def follows(prices, index_prices):
     return statistics.correlation(fund, market) >= 0.99 and 0.95 <= slope <= 1.05
 
 
+def has_collapsed(eps):
+    """True when index earnings are under half of their highest value in 5 years.
+
+    A P/E is then high because the profit is gone. In March 2009 it was highest near the bottom.
+    """
+    recent = [row.value for row, _ in eps][-20:]
+    return bool(recent) and recent[-1] < max(recent) / 2
+
+
 def index_multiples(ticker, prices, fund, store):
     """The P/E of the S&P 500 today. A fund that follows it also gets each day and the long history."""
     refresh(shiller.INDEX, store)
@@ -202,7 +223,7 @@ def index_multiples(ticker, prices, fund, store):
     )
     daily = price_multiple("pe", index_prices, eps)
     found = [(replace(row, metric="market_pe"), check) for row, check in daily[-1:]]
-    if fund and follows(prices, index_prices):
+    if fund and not has_collapsed(eps) and follows(prices, index_prices):
         days = {row.period_end for row, _ in prices}
         found = history + found + [entry for entry in daily if entry[0].period_end in days]
     return [(replace(row, ticker=ticker), check) for row, check in found]
@@ -283,6 +304,15 @@ def restatements(revenue, filed_growth):
     return result
 
 
+def full_history(rows, other):
+    """False when the other list covers 5 years and this one does not."""
+    def covers(entries):
+        ends = [row.period_end for row, _ in entries]
+        return bool(ends) and max(ends) - min(ends) >= timedelta(days=5 * 365)
+
+    return covers(rows) or not covers(other)
+
+
 def margin(profit, revenue):
     """The part of each dollar of revenue that stays as profit."""
     totals = {(row.period_end, row.unit): (row.value, check) for row, check in revenue if row.value > 0}
@@ -326,12 +356,18 @@ def load(ticker, store=None):
             ("debt", "day"), ("cash", "day"), ("equity", "day"), ("dividends", "12m"),
         ]
     )
-    shares = [entry for entry in picked if entry[0].metric == "shares"]
+    if not full_history(income, net):
+        # Only Yahoo has it, for some years. Net profit gives the same picture for the whole time.
+        income = []
+        picked = [entry for entry in picked if entry[0].metric != "operating_income"]
+    shares, spin_offs = (
+        [entry for entry in picked if entry[0].metric == metric] for metric in ("shares", "spin_off")
+    )
     counts = share_counts(shares, net, eps)
     replies = saved_replies(ticker, "yahoo", store)
     picked += subtract("fcf_after_stock_pay", fcf, stock_pay)
     picked += subtract("net_debt", debt, cash)
-    picked += share_history(counts, net + shares, prices)
+    picked += share_history(counts, net + shares, prices, spin_offs)
     filed_growth = [entry for entry in picked if entry[0].metric == "revenue_growth"]
     known = {row.period_end for row, _ in filed_growth}
     picked += [entry for entry in growth(quarters) if entry[0].period_end not in known]

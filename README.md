@@ -2,22 +2,23 @@
 
 Two charts for one stock, for the last 5 years:
 
-- **Price.** The gray band is the usual price range: the middle half of the P/E values from these 5 years, multiplied by the earnings per share at each date. The color shows the P/E: green when it is low for this company, red when it is high.
+- **Price.** The gray band is the usual price range: the middle half of the P/E values from these 5 years, multiplied by the earnings per share at each date. The color shows the P/E: pale when it is low for this company, strong when it is high. Each week uses only the 5 years before it, so the past shows what the page said at that time.
 - **Revenue, operating profit, and cash kept** in dollars, for each 12 months. Cash kept is free cash flow less the stock that the company paid its staff. Red means that the company burned cash.
 
-The title says if the price is high or low **against the past of the same company**. It does not say what the stock is worth, and in a test of an earlier version on 95 large companies it did not predict the next 12 months. These rules keep it honest:
+The title says if the price is high or low **against the past of the same company**. It does not say what the stock is worth or which stocks do better. In a test of an earlier version on 397 large companies from 2015 to 2025, "cheaper" stocks beat the typical company in 51% of the cases. These rules keep it honest:
 
 - **Multiple:** P/E on operating profit. If that has gaps or swings too much, the filed P/E. If that does too, price to revenue.
 - **Edge:** a label starts 5% outside the usual range and ends at the edge of the range, so it does not change each week.
 - **Profit check:** when today's profit per $1 changes the P/E by 15% or more against its 5-year middle, the title of the chart gives the P/E at that middle when you hold the pointer over it. "If its profit lasts" means that the label is different there, or that the label uses price to revenue, which does not show profit.
 - **Market:** the P/E of the S&P 500 is next to the P/E of the company. The index uses filed earnings, and the company uses operating profit, so a small difference means nothing.
-- **No label** when the data covers less than 95% of the weeks or less than a year, or for 4 quarters after a filing restates the revenue of last year by more than 10%. That is a sign of a spin-off or a sale. An acquisition does not show.
+- **Loss:** a cheap label says "but it loses money" when there is no profit.
+- **No label** when the data covers less than 95% of the weeks or less than a year, for 4 quarters after a spin-off or a restatement of last year's revenue by more than 10%, or while the profit of the S&P 500 is under half of its 5-year high. An acquisition does not show.
 
 Four numbers are below the charts, each with up to 9 years of history and its value 3, 6, and 9 years ago:
 
 - **Revenue growth** compares the newest quarter with the same quarter one year ago. The open dot is what analysts expect for the next 12 months. It needs at least 5 analysts.
 - **Kept from each $1** is the part of each dollar of revenue that stays as operating profit in 12 months. The dotted line is its middle of the last 5 years.
-- **Debt minus cash** is debt less cash and short-term investments, without leases. It is red above 3 years of operating profit.
+- **Debt minus cash** is debt less cash and short-term investments, without leases.
 - **Shares since** a year is the change in the number of shares, with the shares promised to staff. Fewer shares mean that each one is a larger part of the company. The count starts one year after an IPO, and again after a reverse split that Yahoo does not list.
 
 Hold the pointer over a title or a number to read what it means.
@@ -55,7 +56,7 @@ One row looks like this (`data/model.py`):
 
 | Field | Meaning |
 |---|---|
-| `metric` | From a provider: `price`, `revenue`, `revenue_growth`, `operating_income`, `fcf`, `stock_pay`, `interest`, `net_income`, `eps`, `shares`, `debt`, `cash`, `equity`, `dividends`, `fee`, `top_10`, `expected_growth`, `market_pe`. Calculated: `pe`, `operating_pe`, `ps`, `pd`, `fcf_after_stock_pay`, `net_debt`, `margin`, `restated`, `share_count` |
+| `metric` | From a provider: `price`, `revenue`, `revenue_growth`, `operating_income`, `fcf`, `stock_pay`, `interest`, `net_income`, `eps`, `shares`, `debt`, `cash`, `equity`, `dividends`, `fee`, `top_10`, `expected_growth`, `market_pe`, `spin_off`. Calculated: `pe`, `operating_pe`, `ps`, `pd`, `fcf_after_stock_pay`, `net_debt`, `margin`, `restated`, `share_count` |
 | `span` | `day`, `quarter`, or `12m` |
 | `period_end` | Last day of the period |
 | `known_on` | Day that the value became public |
@@ -77,6 +78,9 @@ One row looks like this (`data/model.py`):
 - `revenue_growth` compares two quarters from the same filing. After a spin-off, the company restates last year, so its older filings are not comparable.
 - `restated` is how much a filing changed the revenue of the same quarter one year ago. It has a row only above 10%.
 - `market_pe` is the P/E of the S&P 500. A fund that follows the index has a row for each month since 1950. Others have only the newest one.
+- `spin_off` is the price ratio of a spin-off. Yahoo lists it as a split, but a real split is a ratio of small whole numbers.
+- The revenue of a bank is its net interest income plus its other income.
+- A company with less than 5 years of operating income, and more of net profit, shows net profit.
 - `expected_growth` mixes the estimates for this company year and the next one, by the part of this year that is left. Only the newest one is saved.
 - A missing value has no row.
 

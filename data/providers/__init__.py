@@ -34,6 +34,7 @@ ORDER = {
     "stock_pay": REPORTS,
     "eps": [*REPORTS, "shiller"],
     "shares": ["sec"],
+    "spin_off": ["sec"],
     "debt": REPORTS,
     "cash": REPORTS,
     "equity": REPORTS,

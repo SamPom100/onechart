@@ -142,6 +142,29 @@ def test_sec_growth_of_the_last_quarter_comes_from_totals():
     assert parse(label("Revenues", [*YEAR_TO_DATE, *year]))["revenue_growth", "quarter", "2024-12-31"].value == 0.5
 
 
+@pytest.mark.parametrize("ratio, spin_off", [
+    (2, False), (1.5, False), (4 / 3, False), (0.1, False), (1.05, False), (1.998, False),
+    (1.281, True), (6.665, True), (0.9535, True), (1.046, True),
+])
+def test_a_split_with_an_odd_ratio_is_a_spin_off(ratio, spin_off):
+    assert sec.is_spin_off(ratio) == spin_off
+
+
+def test_sec_adjusts_a_report_from_before_a_spin_off_by_its_period():
+    eps = label("EarningsPerShareDiluted", [YEAR_TO_DATE[3] | {"val": 10}], "USD/shares")
+    after = [["2024-01-15", 1.281]]  # after the year, and before its report
+    assert parse(eps, after)["eps", "12m", "2023-12-31"].value == round(10 / 1.281, 6)
+    assert parse(eps, [["2024-01-15", 2]])["eps", "12m", "2023-12-31"].value == 10
+
+
+def test_sec_uses_the_day_of_a_late_report():
+    late = filed("2024-01-01", "2024-03-31", 15, "2024-11-07")
+    company = {"filings": {"recent": {"form": ["8-K", "10-Q"], "reportDate": ["2024-03-31"] * 2, "filingDate": ["2024-04-20", "2024-11-07"]}}}
+    replies = {"splits": [], "company": company, "facts 1": {"facts": {"us-gaap": label("Revenues", [late])}}}
+    [row] = [row for row in sec.parse("TEST", replies) if row.metric == "revenue"]
+    assert row.known_on == date(2024, 11, 7)
+
+
 def test_sec_uses_the_larger_equipment_label():
     year = YEAR_TO_DATE[3]
     facts = label(CASH, [year])
@@ -214,7 +237,8 @@ def test_a_finance_company_with_a_current_operating_income_is_a_normal_company()
 def test_sec_adds_the_two_parts_of_bank_revenue():
     parts = label("InterestIncomeExpenseNet", YEAR_TO_DATE) | label("NoninterestIncome", YEAR_TO_DATE)
     assert parse(parts)["revenue", "12m", "2023-12-31"].value == 200
-    assert parse(parts | label("Revenues", YEAR_TO_DATE))["revenue", "12m", "2023-12-31"].value == 100
+    # The other label holds only the fees.
+    assert parse(parts | label("Revenues", YEAR_TO_DATE))["revenue", "12m", "2023-12-31"].value == 200
 
 
 def reports(currency="USD"):
@@ -269,6 +293,34 @@ def test_a_fund_follows_the_index_only_one_for_one():
     assert not service.follows(prices([2 * move for move in market]), prices(market))
     assert not service.follows(prices(other), prices(market))
     assert not service.follows(prices(market[:100]), prices(market[:100]))
+
+
+def test_a_typing_error_in_net_income_does_not_replace_a_filed_share_count():
+    ends = ["2021-12-31", "2022-12-31", "2023-12-31"]
+    shares = [(make("shares", end, 60e6, unit="shares"), "single") for end in ends]
+    eps = [(make("eps", end, -2), "single") for end in ends]
+    net = [(make("net_income", end, value, unit="USD"), "single") for end, value in zip(ends, [-120e6, -118e6, -120])]
+    assert service.share_counts(shares, net, eps)[date(2023, 12, 31)] == 60e6
+
+
+def test_share_history_takes_a_spin_off_out_of_the_count():
+    counts = {date(2023, 12, 31): 1281, date(2024, 12, 31): 990}
+    sources = [(make("shares", day.isoformat(), 1, unit="shares"), "single") for day in counts]
+    prices = [(make("price", day, 10, span="day", unit="USD"), "single") for day in ("2014-06-02", "2024-12-31")]
+    spin_off = [(make("spin_off", "2024-04-02", 1.281, span="day", unit="ratio"), "single")]
+    assert [row.value for row, _ in service.share_history(counts, sources, prices, spin_off)] == [1000, 990]
+
+
+def test_operating_income_with_a_short_history_gives_way_to_net_income():
+    short = [(make("operating_income", f"{year}-12-31", unit="USD"), "single") for year in (2022, 2023, 2024)]
+    long = [(make("net_income", f"{year}-12-31", unit="USD"), "single") for year in range(2015, 2025)]
+    assert not service.full_history(short, long)
+    assert service.full_history(long, short) and service.full_history(short, short)
+
+
+def test_index_earnings_that_collapse_give_no_label():
+    eps = [(make("eps", f"{year}-12-31", value), "single") for year, value in [(2006, 80), (2007, 66), (2008, 15)]]
+    assert service.has_collapsed(eps) and not service.has_collapsed(eps[:2])
 
 
 def test_net_debt_is_debt_less_cash_on_the_same_day():

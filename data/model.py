@@ -6,7 +6,7 @@ from datetime import date
 
 METRICS = {
     "price", "revenue", "revenue_growth", "operating_income", "interest", "net_income", "fcf", "stock_pay",
-    "eps", "shares", "debt", "cash", "equity",
+    "eps", "shares", "spin_off", "debt", "cash", "equity",
     "dividends", "fee", "top_10", "expected_growth", "market_pe",
     "pe", "operating_pe", "ps", "pd", "fcf_after_stock_pay", "net_debt", "share_count",
     "margin", "restated",

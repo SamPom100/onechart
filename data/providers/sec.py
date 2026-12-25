@@ -31,7 +31,7 @@ REVENUE = [
     "RevenueFromContractWithCustomerIncludingAssessedTax",
     "SalesRevenueGoodsNet",
 ]
-# Some banks give only the two parts of their revenue.
+# The two parts of the revenue of a bank. Its other labels can hold only the fees.
 BANK_REVENUE = ["InterestIncomeExpenseNet"], ["NoninterestIncome"]
 OPERATING_CASH = [
     "NetCashProvidedByUsedInOperatingActivities",
@@ -144,14 +144,18 @@ def is_year(days):
 
 
 def filed_values(rows, splits):
-    """Return [(filed, start, end, value)], oldest filing first, on today's share basis."""
+    """Return [(filed, start, end, value)], oldest filing first, on today's share basis.
+
+    A report that comes after a split already counts the new shares. A spin-off changes no
+    share, so a report for a time before it never does.
+    """
     values = []
     for row in rows:
         if "start" not in row or not row["form"].startswith(FORMS):
             continue
         value = row["val"]
         for day, ratio in splits:
-            if day > row["filed"]:
+            if day > (row["end"] if is_spin_off(ratio) else row["filed"]):
                 value /= ratio
         values.append(
             (row["filed"], date.fromisoformat(row["start"]), date.fromisoformat(row["end"]), value)
@@ -328,6 +332,28 @@ def join_companies(companies):
     return newest
 
 
+def is_spin_off(ratio):
+    """Yahoo lists a spin-off as a split, with the price ratio of that day, such as 1.281.
+
+    A real split is a ratio of small whole numbers. Yahoo has some of these slightly off, as 1.998.
+    """
+    def near(parts, room):
+        return abs(ratio * parts - round(ratio * parts)) <= room * ratio * parts
+
+    return not (any(near(parts, 1e-5) for parts in range(1, 21)) or near(1, 0.0015) or near(2, 0.0015))
+
+
+def report_dates(company):
+    """Return {period end: day of its first report} from the SEC list of filings."""
+    recent = (company or {}).get("filings", {}).get("recent", {})
+    dates = {}
+    for form, end, filed in zip(*(recent.get(name, []) for name in ("form", "reportDate", "filingDate"))):
+        if form.startswith(FORMS) and end:
+            end, filed = date.fromisoformat(end), date.fromisoformat(filed)
+            dates[end] = min(dates.get(end, filed), filed)
+    return dates
+
+
 def filing_dates(facts):
     """Return {period end: date of the first filing that covers it}."""
     dates = {}
@@ -433,22 +459,26 @@ def parse(ticker, replies):
 
     lending, fees = (measure(facts, labels) for labels in BANK_REVENUE)
     revenue = [
-        {end: lending[i][end] + fees[i][end] for end in lending[i].keys() & fees[i].keys()} | found
+        found | {end: lending[i][end] + fees[i][end] for end in lending[i].keys() & fees[i].keys()}
         for i, found in enumerate(measure(facts, REVENUE))
     ]
     eps = measure_eps(facts, splits)
     shares = measure_shares(facts, splits)
-    filed = filing_dates(facts)
+    filed, reported = filing_dates(facts), report_dates(replies.get("company"))
     operating_income, stock_pay, net_income, interest = (
         measure(facts, labels) for labels in (OPERATING_INCOME, STOCK_PAY, NET_INCOME, INTEREST)
     )
 
     def make(metric, span, end, value, unit):
-        known = min(filed.get(end, date.max), end + LATEST_FILING)
+        known = max(end, reported.get(end) or min(filed.get(end, date.max), end + LATEST_FILING))
         return Row(ticker, metric, span, end, known, round(value, 6), unit, "sec")
 
     growth = measure_growth(facts, REVENUE, revenue[0])
     rows = [make("revenue_growth", "quarter", end, value, "ratio") for end, value in growth.items()]
+    for day, ratio in splits:
+        if is_spin_off(ratio):
+            day = date.fromisoformat(day)
+            rows.append(Row(ticker, "spin_off", "day", day, day, ratio, "ratio", "sec"))
     rows += [
         make(metric, "day", day, value, "USD")
         for metric, values in balances(facts).items()
