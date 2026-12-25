@@ -57,6 +57,15 @@ input:focus-visible, #chart:focus-visible { outline: 2px solid var(--focus); out
 #price-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 8px; }
 #price-title .key { margin-left: auto; font-size: 13px; letter-spacing: 0; }
 .panel p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 18px; margin: -6px 0 8px; font-size: 13px; color: var(--muted); }
+#money-panel { position: relative; }
+#math { position: absolute; z-index: 1; right: 0; top: 0; width: min(100%, 460px); padding: 13px 18px 15px; border-radius: 12px; background: var(--fill); box-shadow: 0 8px 28px rgb(0 0 0 / .28); font-size: 14px; pointer-events: none; }
+#math h3 { margin: 0 0 9px; font-size: 15px; font-weight: 600; }
+#math dl { display: grid; grid-template-columns: repeat(5, auto); justify-content: start; align-items: baseline; gap: 4px 10px; margin: 0; }
+#math dt { grid-column: 1 / -1; margin-top: 6px; color: var(--muted); font-size: 13px; }
+#math dt:first-child { margin-top: 0; }
+#math dd { margin: 0; font-size: 17px; font-weight: 600; text-align: right; }
+#math dd.op { color: var(--muted); font-weight: 400; }
+#math p { display: block; margin: 9px 0 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .key { display: inline-flex; align-items: center; gap: 7px; }
 .key i { display: flex; }
 .key b { width: 18px; height: 8px; }
@@ -94,9 +103,9 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
   .facts strong { font-size: 17px; }
   .facts svg { height: 66px; }
 }
-@media (max-height: 740px) { .facts svg { height: 58px; } }
+@media (max-height: 740px) { .facts svg { height: 58px; } #math { top: auto; bottom: 0; } }
 @media (max-width: 520px) and (max-height: 740px) { .facts svg { display: none; } }
-@media (max-height: 640px) { .facts svg { display: none; } #note { display: none; } .facts small { display: none; } .facts strong { font-size: 18px; } .panel p { display: none; } .panel h2 { margin-bottom: 4px; font-size: 15px; } }
+@media (max-height: 640px) { #math { padding: 9px 16px 10px; } #math h3 { margin-bottom: 5px; } #math dd { font-size: 15px; } #math p { display: none; } .facts svg { display: none; } #note { display: none; } .facts small { display: none; } .facts strong { font-size: 18px; } .panel p { display: none; } .panel h2 { margin-bottom: 4px; font-size: 15px; } }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -121,10 +130,11 @@ svg.plot { display: block; flex: 1 1 0; width: 100%; min-height: 0; touch-action
       <svg class="plot" id="chart" tabindex="0" role="img" aria-label="Weekly stock price for the last 5 years, with its usual price range. Use the left and right arrow keys to read a week."></svg>
     </section>
     <section class="panel" id="money-panel">
+      <div id="math" aria-live="polite" hidden></div>
       <h2 id="money-title"></h2>
       <svg class="plot" id="money" role="img" aria-label="Revenue, operating profit, and free cash flow for the last 5 years"></svg>
     </section>
-    <section class="facts" id="facts" aria-label="Growth, profit, debt, and number of shares"></section>
+    <section class="facts" id="facts" aria-label="Growth, profit, debt, and P/E"></section>
     <p id="note"></p>
   </main>
 </div>
@@ -142,8 +152,9 @@ let fund = false;
 let income = [], profit = [], cash = []; // [{time, value}], 12-month totals, oldest first. A fund has only dividends as income.
 let incomeName = "", profitName = "";
 let cashName = "";   // cash is after stock pay when the company reports stock pay
+let shares = "";     // how the number of shares changed, as text
 let facts = [];      // [{name, color, rows, format, limit, next}] or [{name, value, color, note}], the numbers below the charts
-let multiple = null; // {name, metric, values, start, ranges, sorted, low, middle, high}: the multiple that colors the line, its usual range in each week, and today
+let multiple = null; // {name, metric, values, start, sorted, low, middle, high}: the multiple that colors the line, and the band that holds half of its weeks
 let currency = "USD";
 let view = null;     // the scales and the marks that follow the pointer
 let selected = null; // the index of the week under the pointer
@@ -191,13 +202,13 @@ function weekly(rows, years = YEARS) {
 
 // The multiple that colors the line, and its usual range. The first one with full and steady data wins:
 // P/E on operating profit, then the filed P/E, then price to revenue for a company with no steady profit.
-function chooseMultiple(reply, prices, history) {
+function chooseMultiple(reply, prices) {
   // A company that listed in these years has no reports in its first weeks. So count from the first one.
   const young = prices.at(-1).time - prices[0].time < (YEARS - 0.1) * 365 * DAY;
   const read = (metric, name) => {
     const byDay = new Map(rowsOf(reply, metric, "day").map(row => [row.time, row.value]));
     const values = prices.map(point => byDay.get(point.time) ?? null);
-    return { name, metric, values, byDay, ...spread(values.filter(value => value !== null)) };
+    return { name, metric, values, ...spread(values.filter(value => value !== null)) };
   };
   const filed = read("pe", "P/E"), operating = read("operating_pe", "P/E"), sales = read("ps", "Price to revenue");
   const start = young ? Math.max(0, sales.values.findIndex(value => value !== null)) : 0;
@@ -208,20 +219,10 @@ function chooseMultiple(reply, prices, history) {
   const steady = one => full(one) && at(one.sorted, 0.9) < 6 * at(one.sorted, 0.1);
   const own = steady(operating) ? operating : steady(filed) ? filed : full(sales) ? sales : null;
   if (!own) return null;
+  if (!fund) return { ...own, start };
   // An index fund has a longer past than 5 years: the P/E of the index in each month.
-  const index = fund ? rowsOf(reply, "market_pe", "day").filter(row => row.time >= INDEX_START) : null;
-  const past = index ?? history.map(week => ({ time: week.time, value: own.byDay.get(week.time) ?? null }));
-  const ranges = prices.map(({ time }, i) => own.values[i] === null ? null
-    : rangeOn(past.filter(row => row.time <= time && (index || row.time >= time - YEARS * 365.25 * DAY))));
-  // Without a label for today, there is nothing to compare.
-  return ranges.at(-1) ? { ...own, start, ranges, ...ranges.at(-1) } : null;
-}
-
-// The usual range on one day, from the weeks before it only. It needs a year without large gaps.
-function rangeOn(past) {
-  const weeks = past.slice(Math.max(0, past.findIndex(row => row.value !== null)));
-  const known = weeks.filter(row => row.value !== null).map(row => row.value);
-  return known.length >= 52 && known.length >= 0.95 * weeks.length ? spread(known) : null;
+  const index = rowsOf(reply, "market_pe", "day").filter(row => row.time >= INDEX_START).map(row => row.value);
+  return index.length < 52 ? null : { ...own, start, ...spread(index) };
 }
 
 const at = (sorted, share) => sorted[Math.floor(share * (sorted.length - 1))];
@@ -237,7 +238,7 @@ const judge = (value, { low, high }, label = 0) =>
   value < low * 0.95 ? -1 : value > high * 1.05 ? 1 : (label < 0 && value < low) || (label > 0 && value > high) ? label : 0;
 
 // The label of today. Each week starts from the label of the week before.
-const labelNow = ({ values, ranges }) => values.reduce((label, value, i) => ranges[i] ? judge(value, ranges[i], label) : 0, 0);
+const labelNow = one => one.values.reduce((label, value) => value === null ? 0 : judge(value, one, label), 0);
 
 // The day when the company became another one, by a spin-off or a sale. Until 4 quarters have passed,
 // its 12-month totals mix the old and the new company.
@@ -329,10 +330,10 @@ function mark(plot, time, moving, items) {
 const colorOf = point => point.step === null ? "var(--ink)" : `var(--step-${point.step})`;
 
 // What the stock costs at the low and high end of its usual multiple.
-const usual = point => [point.range.low, point.range.high].map(value => point.value / point.multiple * value);
+const usual = point => [multiple.low, multiple.high].map(value => point.value / point.multiple * value);
 
 function drawPrice() {
-  const known = points.filter(point => point.range);
+  const known = points.filter(point => point.multiple !== null);
   const peak = Math.max(...points.map(point => point.value));
   const highest = Math.max(peak, ...known.map(point => usual(point)[1])) * 1.03;
   const plot = frame(chart, 0, highest, 5, (value, step) => dollars(value, step < 1 ? 2 : 0));
@@ -342,13 +343,16 @@ function drawPrice() {
   plot.clip("price-area", plot.top, plot.bottom);
   for (let i = 0; i < points.length; i++) {
     const part = [];
-    while (i < points.length && points[i].range) part.push(points[i++]);
+    while (i < points.length && points[i].multiple !== null) part.push(points[i++]);
     if (part.length < 2) continue;
     const edge = end => part.map(point => spot(point.time, usual(point)[end]));
     add(chart, "path", {
       d: `M${edge(0).join("L")}L${edge(1).reverse().join("L")}Z`,
       fill: "var(--ink)", "fill-opacity": 0.11, "clip-path": "url(#price-area)",
     });
+    for (const end of [0, 1]) {
+      add(chart, "path", { d: `M${edge(end).join("L")}`, fill: "none", stroke: "var(--muted)", "stroke-opacity": 0.5, "clip-path": "url(#price-area)" });
+    }
   }
   for (let i = 1; i < points.length;) {
     const color = colorOf(points[i]);
@@ -409,8 +413,9 @@ function read(index) {
   if (!point || !view) return;
 
   const change = point.value / first.value - 1, moving = index !== null;
-  const parts = [`${signed(change, Math.abs(change * 100).toFixed(Math.abs(change) < 0.1 ? 1 : 0))}% since ${day(first.time)}`];
-  if (multiple && point.multiple !== null) parts.push(`${multiple.name} ${ratio(point.multiple)}`);
+  const parts = [`${signed(change, Math.abs(change * 100).toFixed(Math.abs(change) < 0.1 ? 1 : 0))}% since ${date(first.time, { month: "short", year: "numeric" })}`];
+  if (moving && multiple && point.multiple !== null) parts.push(`${multiple.name} ${ratio(point.multiple)}`);
+  if (!moving && shares) parts.push(shares);
   if (moving) parts[0] = day(point.time);
   $("price").textContent = dollars(point.value);
   $("detail").textContent = parts.join("  ·  ");
@@ -421,9 +426,9 @@ function read(index) {
     dot: [x(point.time), y(point.value)], at: y(point.value), color: colorOf(point),
     value: whole(point.value), name: moving ? "Price" : "Price now",
   }];
-  if (point.range) {
-    const [low, high] = usual(point);
-    prices.push({ at: y((low + high) / 2), color: "var(--muted)", value: high < 1000 ? `${whole(low)}–${whole(high).replace(/^\D+/, "")}` : `${dollars(low / 1000, 1)}–${(high / 1000).toFixed(1)}K`, name: "Usual range" });
+  if (multiple && point.multiple !== null) {
+    const [low, high] = usual(point), range = `${ratio(multiple.low)}–${ratio(multiple.high)}`;
+    prices.push({ at: y((low + high) / 2), color: "var(--muted)", value: high < 1000 ? `${whole(low)}–${whole(high).replace(/^\D+/, "")}` : `${dollars(low / 1000, 1)}–${(high / 1000).toFixed(1)}K`, name: multiple.name === "P/E" ? `At P/E ${range}` : `At ${range}×` });
   }
   mark(view.price, point.time, moving, prices);
 
@@ -462,7 +467,6 @@ const HINTS = {
   "Debt minus cash": "Borrowed money less cash, without leases.",
   "Cash minus debt": "Cash less borrowed money, without leases.",
   "Owners' money": "What the company owns less what it owes.",
-  "Number of shares": "The company is cut into this many parts.",
 };
 
 // Revenue growth of the newest quarter, with what analysts expect, and the profit on each dollar.
@@ -483,19 +487,61 @@ function trendFacts(reply, newest) {
   return found;
 }
 
-// How many parts the company is cut into. Fewer shares mean a larger part for each owner.
-function shareFacts(reply, newest) {
-  const rows = rowsOf(reply, "share_count", "quarter");
-  if (newest(rows) === null) return [];
-  const last = rows.at(-1), first = rows.find(row => row.time >= last.time - (YEARS * 365.25 + 16) * DAY);
-  const count = value => big(value).replace(/^\D/, "");
-  if (first.time > last.time - 300 * DAY) return [{ name: "Number of shares", color: "var(--ink)", rows, format: count }];
+// How the number of shares changed in 5 years. Fewer shares mean a larger part for each owner.
+function shareText(reply) {
+  const rows = rowsOf(reply, "share_count", "quarter"), last = rows.at(-1);
+  if (!last || !income.length || last.time < income.at(-1).time - 100 * DAY) return "";
+  const first = rows.find(row => row.time >= last.time - (YEARS * 365.25 + 16) * DAY);
   const change = Math.round((last.value / first.value - 1) * 100);
-  return [{
-    name: `Shares since ’${date(first.time, { year: "2-digit" })}`, rows, format: count,
-    now: `${change < 0 ? "−" : change ? "+" : ""}${Math.abs(change)}%`,
-    color: change < 0 ? "var(--cash)" : change ? "var(--burn)" : "var(--ink)",
-  }];
+  if (first.time > last.time - 300 * DAY || !change) return "";
+  // The price change already names the year, unless the count starts later.
+  const year = time => date(time, { year: "numeric" }), start = year(first.time) > year(points[0].time) ? ` since ${year(first.time)}` : "";
+  return `${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} shares${start}`;
+}
+
+// The P/E in each week, with the band that holds half of them.
+function multipleFacts(reply) {
+  if (!multiple) {
+    const rows = ["operating_pe", "pe"].map(metric => weekly(rowsOf(reply, metric, "day"), HISTORY))
+      .find(rows => rows.length > 20 && rows.at(-1).time === points.at(-1).time);
+    return rows && !newCompany(reply) ? [{ name: "P/E", color: "var(--ink)", rows, format: ratio }] : [];
+  }
+  return [{ name: multiple.name, color: colorOf(points.at(-1)), rows: points.filter(point => point.multiple !== null).map(point => ({ time: point.time, value: point.multiple })), format: ratio, draw: drawMultiple }];
+}
+
+function drawMultiple(svg) {
+  const width = svg.clientWidth, height = svg.clientHeight - 30, { low, high } = multiple;
+  const known = points.filter(point => point.multiple !== null), values = known.map(point => point.multiple);
+  const top = Math.min(Math.max(high, ...values), high * 2.2), bottom = Math.min(low, ...values);
+  const first = points[0].time, last = points.at(-1).time;
+  const x = time => 4 + (time - first) / ((last - first) || 1) * (width - 8);
+  const y = value => 4 + (top - Math.min(top, value)) / ((top - bottom) || 1) * (height - 8);
+  add(svg, "rect", { x: 0, width, y: y(high), height: y(low) - y(high), fill: "var(--ink)", "fill-opacity": 0.13 });
+  for (const edge of [low, high]) add(svg, "line", { x1: 0, x2: width, y1: y(edge), y2: y(edge), stroke: "var(--muted)", "stroke-opacity": 0.6 });
+  for (let i = 1; i < known.length;) {
+    const color = colorOf(known[i]);
+    let path = `M${x(known[i - 1].time)} ${y(known[i - 1].multiple)}`;
+    for (; i < known.length && colorOf(known[i]) === color; i++) path += `L${x(known[i].time)} ${y(known[i].multiple)}`;
+    add(svg, "path", { d: path, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round" });
+  }
+  const now = known.at(-1);
+  add(svg, "circle", { cx: x(now.time), cy: y(now.multiple), r: 4, fill: colorOf(now) });
+  add(svg, "text", { x: 0, y: height + 13, class: "then" }, `${ratio(low)}–${ratio(high)}`);
+  add(svg, "text", { x: 0, y: height + 27 }, fund ? "half the time since 1990" : "half the time");
+  svg.onpointermove = svg.onpointerdown = event => {
+    const time = first + (event.offsetX - 4) / (width - 8) * (last - first);
+    const point = known.reduce((best, other) => Math.abs(other.time - time) < Math.abs(best.time - time) ? other : best);
+    read(points.indexOf(point));
+    showMath(event.offsetY > y(high) - 6 && event.offsetY < y(low) + 6 ? point : event.offsetY > height ? points.at(-1) : null);
+  };
+  svg.onpointerleave = () => { read(null); showMath(null); };
+  const ring = add(svg, "circle", { r: 4, fill: "var(--page)", stroke: "var(--high)", "stroke-width": 2, visibility: "hidden" });
+  return row => {
+    ring.setAttribute("visibility", row ? "visible" : "hidden");
+    if (!row) return;
+    ring.setAttribute("cx", x(row.time));
+    ring.setAttribute("cy", y(row.value));
+  };
 }
 
 function fundFacts(reply) {
@@ -514,7 +560,7 @@ function fundFacts(reply) {
       note: "of the fund" + (fee === undefined ? "" : `. The fund costs ${+(fee * 100).toFixed(2)}% a year.`),
     });
   }
-  return found;
+  return [...found, ...multipleFacts(reply)];
 }
 
 // Growth and profit, then debt and the number of shares.
@@ -522,7 +568,7 @@ function chooseFacts(reply) {
   if (fund) return fundFacts(reply);
   // The balance of the newest quarter can arrive later than its revenue.
   const newest = rows => rows.length && income.length && rows.at(-1).time > income.at(-1).time - 100 * DAY ? rows.at(-1).value : null;
-  return [...trendFacts(reply, newest), ...balanceFacts(reply, newest), ...shareFacts(reply, newest)];
+  return [...trendFacts(reply, newest), ...balanceFacts(reply, newest), ...multipleFacts(reply)];
 }
 
 function balanceFacts(reply, newest) {
@@ -541,11 +587,11 @@ function balanceFacts(reply, newest) {
 
 function drawFacts() {
   $("facts").hidden = !facts.length;
-  $("facts").replaceChildren(...facts.map(({ name, color, value, rows, format, now, note = "" }) => {
-    const cell = Object.assign(document.createElement("div"), { title: HINTS[name] ?? (name.startsWith("Shares") ? "Fewer shares mean that each share is a larger part of the company. The count includes shares promised to staff." : "") });
+  $("facts").replaceChildren(...facts.map(({ name, color, value, rows, format, note = "" }) => {
+    const cell = Object.assign(document.createElement("div"), { title: HINTS[name] ?? "" });
     cell.append(
       Object.assign(document.createElement("h2"), { textContent: name }),
-      Object.assign(document.createElement("strong"), { textContent: value ?? now ?? format(rows.at(-1).value), style: `color: ${color}` }),
+      Object.assign(document.createElement("strong"), { textContent: value ?? format(rows.at(-1).value), style: `color: ${color}` }),
       note ? Object.assign(document.createElement("small"), { textContent: note }) : document.createElementNS("http://www.w3.org/2000/svg", "svg"),
     );
     return cell;
@@ -553,7 +599,7 @@ function drawFacts() {
   facts.forEach((fact, i) => {
     fact.point = null;
     const svg = $("facts").children[i].querySelector("svg");
-    if (svg?.clientHeight && fact.rows.length > 1) fact.point = drawFact(svg, fact);
+    if (svg?.clientHeight && fact.rows.length > 1) fact.point = (fact.draw ?? drawFact)(svg, fact);
   });
 }
 
@@ -609,11 +655,37 @@ function drawFact(svg, { rows, color, format, short = format, limit = null, next
   };
 }
 
+// The steps from the price to the band, for one week.
+function showMath(point) {
+  const card = $("math");
+  card.hidden = !point || !multiple || point.multiple === null;
+  if (card.hidden) return;
+  const isEarnings = multiple.name === "P/E", kind = isEarnings ? "P/E" : "price to revenue", one = point.value / point.multiple;
+  const share = dollars(one), cost = value => dollars(value, value < 10 ? 2 : 0), exact = value => value.toFixed(1);
+  const what = !isEarnings ? "revenue" : fund ? "S&P 500 earnings" : "profit";
+  const source = !isEarnings ? "the revenue of the last 12 months, for one share"
+    : fund ? "what the S&P 500 companies earned in 12 months, for one share of this fund"
+    : multiple.metric === "operating_pe" ? "the operating profit of the last 12 months after interest and 21% tax, for one share"
+    : "the net profit of the last 12 months, for one share";
+  const list = document.createElement("dl");
+  const put = (tag, textContent, className = "") => list.append(Object.assign(document.createElement(tag), { textContent, className }));
+  const row = (a, sign, b, c) => { put("dd", a); put("dd", sign, "op"); put("dd", b); put("dd", "=", "op"); put("dd", c); };
+  put("dt", `Price ÷ yearly ${what} per share = ${kind}`);
+  row(cost(point.value), "÷", share, exact(point.multiple));
+  put("dt", "The two edges of the band");
+  for (const edge of [multiple.low, multiple.high]) row(exact(edge), "×", share, cost(edge * one));
+  const past = fund ? "months since 1990" : `${multiple.values.filter(value => value !== null).length} weeks on this chart`;
+  card.replaceChildren(
+    Object.assign(document.createElement("h3"), { textContent: point === points.at(-1) ? "How the band works, today" : `How the band works, ${day(point.time)}` }), list,
+    Object.assign(document.createElement("p"), { textContent: `Half of the ${past} had a ${kind} from ${exact(multiple.low)} to ${exact(multiple.high)}. ${share} is ${source}.` }),
+  );
+}
+
 // Show each number on one day, or the newest one.
 function readFacts(time) {
-  facts.forEach(({ value, rows, format, point, now }, i) => {
+  facts.forEach(({ value, rows, format, point }, i) => {
     const row = time === null ? rows?.at(-1) : rows?.findLast(row => row.time <= time);
-    $("facts").children[i].querySelector("strong").textContent = value ?? (time === null && now ? now : row ? format(row.value) : "–");
+    $("facts").children[i].querySelector("strong").textContent = value ?? (row ? format(row.value) : "–");
     point?.(time === null ? null : row);
   });
 }
@@ -671,7 +743,7 @@ function verdict(reply) {
     parts.push(`The middle is ${ratio(multiple.middle)}, and ${ratio(all.middle)} since 1950. These are figures of the S&P 500, which this fund follows.`);
   } else if (unusual) {
     parts.push(`It keeps ${cents(margin)} of each $1. The middle of ${span} is ${cents(middle)}, which gives a P/E of ${ratio(normal)}.`);
-  } else parts.push("The gray band is that range in dollars.");
+  } else parts.push("The gray band shows that range.");
   const filed = rowsOf(reply, "pe", "day").at(-1);
   if (multiple.metric === "operating_pe" && filed?.time === points.at(-1).time && Math.abs(now / filed.value - 1) >= 0.15) {
     parts.push(`With gains and losses from outside the business, it is ${ratio(filed.value)}.`);
@@ -707,11 +779,11 @@ function show(reply, prices) {
   currency = reply.rows.find(row => row.metric === "price").unit;
   points = weekly(prices);
   income = totals(reply, fund ? "dividends" : "revenue");
-  multiple = newCompany(reply) ? null : chooseMultiple(reply, points, weekly(prices, 2 * YEARS));
+  multiple = newCompany(reply) ? null : chooseMultiple(reply, points);
   points = points.map((point, i) => {
-    const value = multiple?.values[i] ?? null, range = multiple?.ranges[i] ?? null;
-    const rank = range ? range.sorted.filter(other => other < value).length / range.sorted.length : null;
-    return { ...point, multiple: value, range, step: rank === null ? null : Math.min(STEPS - 1, Math.floor(rank * STEPS)) };
+    const value = multiple?.values[i] ?? null;
+    const rank = multiple && value !== null ? multiple.sorted.filter(other => other < value).length / multiple.sorted.length : null;
+    return { ...point, multiple: value, step: rank === null ? null : Math.min(STEPS - 1, Math.floor(rank * STEPS)) };
   });
   incomeName = fund ? "Dividends" : "Revenue";
   const operating = totals(reply, "operating_income");
@@ -721,6 +793,7 @@ function show(reply, prices) {
   const current = afterPay.length && afterPay.at(-1).time === usualCash.at(-1).time;
   cash = current ? afterPay : usualCash;
   cashName = current ? "Cash kept" : "Free cash flow";
+  shares = fund ? "" : shareText(reply);
   facts = chooseFacts(reply);
 
   document.title = `${reply.ticker} · onechart`;
@@ -805,9 +878,14 @@ chart.onpointermove = money.onpointermove = event => {
   points.forEach((point, i) => {
     if (Math.abs(point.time - time) < Math.abs(points[nearest].time - time)) nearest = i;
   });
-  read(nearest);
+  // Over the band, or over its label for the numbers of today.
+  const point = points[nearest], isPrice = event.currentTarget === chart && multiple && point.multiple !== null;
+  const edges = isPrice ? usual(point).map(view.price.y) : null, onLabel = isPrice && event.offsetX > right;
+  read(onLabel ? null : nearest);
+  showMath(onLabel ? points.at(-1) : edges && event.offsetY > edges[1] - 5 && event.offsetY < edges[0] + 5 ? point : null);
 };
-chart.onpointerleave = money.onpointerleave = chart.onblur = () => read(null);
+chart.onpointerleave = money.onpointerleave = chart.onblur = () => { read(null); showMath(null); };
+chart.onpointerdown = chart.onpointermove;
 chart.onkeydown = event => {
   const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
   if (!move || !view) return;

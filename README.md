@@ -31,7 +31,7 @@ Open http://localhost:5090. Set `HOST` or `PORT` to change the address. The test
 
 ## Read it
 
-The gray band is what the stock would cost at its usual P/E, which is the middle half of its last 5 years. The price line gets stronger in color as the P/E goes up. Each week is compared only with the 5 years before it, so the past looks the way it did then.
+The gray band is what the stock would cost at its normal P/E. "Normal" is where the P/E was for half of the last 5 years. The line gets stronger in color as the P/E goes up. Point at the band to see how it is calculated.
 
 The lower chart shows revenue, operating profit, and the cash that is left after equipment and stock pay to staff. Point at any week to see its numbers. Point at a title to see what it means.
 
